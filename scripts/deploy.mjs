@@ -44,7 +44,7 @@ function solutionInfo() {
 
 run("node", ["scripts/bump-pcf-manifest-version.mjs", MANIFEST]);
 if (!buildOnly) run("pac", ["env", "select", "--environment", ENVIRONMENT]);
-run("pac", ["solution", "version", "--strategy", "Solution", "--solutionPath", "src/Other/Solution.xml"]);
+run("node", ["scripts/bump-solution-version.mjs"]);
 run("dotnet", ["build", "powermaster.cdsproj", "-c", "Release"]);
 run("node", ["scripts/name-solution-artifacts.mjs", "."]);
 

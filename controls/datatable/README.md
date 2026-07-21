@@ -10,8 +10,8 @@ Prebuilt packages live in [`dist/`](../../dist).
 
 | Package                                                                                                                        | Use it for                                                           |
 | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| [powermaster_1.0.29-unmanaged.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.29-unmanaged.zip) | Development environments, where you still want to edit the solution. |
-| [powermaster_1.0.29-managed.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.29-managed.zip)     | Test, UAT and production, where the solution should be locked.       |
+| [powermaster_1.0.30-unmanaged.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.30-unmanaged.zip) | Development environments, where you still want to edit the solution. |
+| [powermaster_1.0.30-managed.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.30-managed.zip)     | Test, UAT and production, where the solution should be locked.       |
 
 Pick one and stay with it per environment. Dataverse refuses to import a package whose mode
 differs from the solution already installed — you have to uninstall the existing solution
@@ -23,7 +23,7 @@ before switching a given environment between managed and unmanaged.
    **Import**. Or from the CLI:
    ```bash
    pac auth create --environment https://<your-org>.crm.dynamics.com/
-   pac solution import --path powermaster_1.0.29-unmanaged.zip --publish-changes
+   pac solution import --path powermaster_1.0.30-unmanaged.zip --publish-changes
    ```
 2. In your canvas app: **Insert** → **Get more components** → **Code** tab → **datatable**.
 3. Bind `items` to your table, then set the properties below. Only `items` is required;
@@ -34,8 +34,8 @@ before switching a given environment between managed and unmanaged.
 ```bash
 cd controls/datatable && npm install     # once
 node scripts/deploy.mjs --build          # builds both packages into bin/Release
-node scripts/deploy.mjs                  # builds, then imports the unmanaged package
-node scripts/deploy.mjs --managed        # imports the managed package instead
+node scripts/deploy.mjs                  # builds, then imports the managed package
+node scripts/deploy.mjs --unmanaged      # imports the unmanaged package instead
 ```
 
 Each run bumps the control version and the solution build number, so a fresh import is
