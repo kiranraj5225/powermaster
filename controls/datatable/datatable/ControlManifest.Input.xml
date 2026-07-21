@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest>
+  <control namespace="powermaster" constructor="datatable" version="0.0.31" display-name-key="datatable (v0.0.31)" description-key="datatable description" control-type="virtual">
+    <external-service-usage enabled="false">
+    </external-service-usage>
+
+    <!-- Scalar inputs -->
+    <property name="enableSearch" display-name-key="enableSearch" description-key="Enable the toolbar search input" of-type="TwoOptions" usage="input" required="false" />
+    <property name="enableRefreshButton" display-name-key="enableRefreshButton" description-key="Enable the toolbar refresh button" of-type="TwoOptions" usage="input" required="false" />
+    <property name="enableColumnResize" display-name-key="enableColumnResize" description-key="Allow the user to resize table columns" of-type="TwoOptions" usage="input" required="false" />
+    <property name="entityUniqueIdentifierLogicalColumnName" display-name-key="entityUniqueIdentifierLogicalColumnName" description-key="Logical name of the column that supplies the row unique identifier" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="SortByDefaultColumnLogicalName" display-name-key="SortByDefaultColumnLogicalName" description-key="Logical name of the column to sort by on load. Leave empty for no default sort" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="SortByDefaultColumnDirection" display-name-key="SortByDefaultColumnDirection" description-key="Direction of the default sort. Ignored when SortByDefaultColumnLogicalName is empty" of-type="Enum" usage="input" required="false" default-value="ASC">
+      <value name="ASC" display-name-key="ASC">ASC</value>
+      <value name="DESC" display-name-key="DESC">DESC</value>
+    </property>
+    <property name="progressBarColor" display-name-key="progressBarColor" description-key="Colour of the loading progress bar above the table header, as any CSS colour (e.g. #2563eb)" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="tableStyles" display-name-key="tableStyles" description-key="JSON of CSS overrides per table section, e.g. {&quot;header&quot;:{&quot;background&quot;:&quot;#0f172a&quot;},&quot;body&quot;:{},&quot;footer&quot;:{}}. Merges over the defaults" of-type="Multiple" usage="input" required="false" />
+    <property name="enableDiagnostics" display-name-key="enableDiagnostics" description-key="Log every dataset request and its result to the browser console, with a running API call count" of-type="TwoOptions" usage="input" required="false" />
+    <property name="enableExport" display-name-key="enableExport" description-key="Show the toolbar Excel export button" of-type="TwoOptions" usage="input" required="false" />
+    <property name="exportFileName" display-name-key="exportFileName" description-key="File name for the exported workbook, without extension. Defaults to export" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="selectionMode" display-name-key="selectionMode" description-key="Row selection behaviour" of-type="Enum" usage="input" required="false" default-value="None">
+      <value name="None" display-name-key="None">None</value>
+      <value name="Single" display-name-key="Single">Single</value>
+      <value name="Multiple" display-name-key="Multiple">Multiple</value>
+    </property>
+    <property name="dataSourceType" display-name-key="dataSourceType" description-key="Type of the bound data source. Only Elastic tables report a reliable total record count" of-type="Enum" usage="input" required="false" default-value="Standard">
+      <value name="Standard" display-name-key="Standard">Standard</value>
+      <value name="Elastic" display-name-key="Elastic">Elastic</value>
+      <value name="Other" display-name-key="Other">Other</value>
+    </property>
+
+    <!-- Output properties -->
+    <property name="SelectedRecordId" display-name-key="SelectedRecordId" description-key="Identifier of the most recently selected row" of-type="SingleLine.Text" usage="bound" required="false" />
+    <property name="ClickedActionKey" display-name-key="ClickedActionKey" description-key="Key of the most recently clicked action button" of-type="SingleLine.Text" usage="bound" required="false" />
+    <property name="ClickedActionLabel" display-name-key="ClickedActionLabel" description-key="Label of the most recently clicked action button" of-type="SingleLine.Text" usage="bound" required="false" />
+    <property name="ClickedActionPayload" display-name-key="ClickedActionPayload" description-key="JSON payload describing the most recently clicked action" of-type="SingleLine.Text" usage="bound" required="false" />
+    <property name="MovedColumnLogicalName" display-name-key="MovedColumnLogicalName" description-key="Logical name of the column that was last moved" of-type="SingleLine.Text" usage="bound" required="false" />
+    <property name="MovedColumnIndex" display-name-key="MovedColumnIndex" description-key="Zero-based index of the column that was last moved" of-type="Whole.None" usage="bound" required="false" />
+    <!-- Selection is not declared here. A dataset-bound code component already exposes
+         Selected and SelectedItems from the platform, populated by setSelectedRecordIds. -->
+
+
+    <!-- Datasets -->
+    <data-set name="items" display-name-key="items">
+    </data-set>
+    <data-set name="actionConfig" display-name-key="actionConfig">
+    </data-set>
+    <data-set name="columnConfig" display-name-key="columnConfig">
+    </data-set>
+
+    <!-- Events raised by the control -->
+    <event name="onRowAction" display-name-key="onRowAction" description-key="Raised when an action button on a row is clicked" />
+    <event name="onColumnOrderChange" display-name-key="onColumnOrderChange" description-key="Raised when the column order changes" />
+    <event name="onSelectionChange" display-name-key="onSelectionChange" description-key="Raised when the row selection changes" />
+
+    <resources>
+      <code path="index.ts" order="1"/>
+      <platform-library name="React" version="16.14.0" />
+    </resources>
+  </control>
+</manifest>

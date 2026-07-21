@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// Builds the solution and imports it. Orchestrated here rather than as a chain of shell
+// commands because `&&` is not a valid separator in Windows PowerShell 5.1, so the same
+// task line cannot work across the shells VS Code might pick.
+//
+//   node scripts/deploy.mjs            build both packages, import the unmanaged one
+//   node scripts/deploy.mjs --build    build only, no environment contact
+//   node scripts/deploy.mjs --managed  import the managed package instead
+
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = new Set(process.argv.slice(2));
+const buildOnly = args.has("--build");
+const useManaged = args.has("--managed");
+
+const ENVIRONMENT = "https://<your-org>.crm.dynamics.com/";
+const MANIFEST = "controls/datatable/datatable/ControlManifest.Input.xml";
+
+function run(command, commandArgs) {
+  console.log(`\n> ${command} ${commandArgs.join(" ")}`);
+  execFileSync(command, commandArgs, {
+    cwd: projectRoot,
+    stdio: "inherit",
+    // pac and dotnet are .cmd shims on Windows, which execFile cannot launch directly.
+    shell: process.platform === "win32",
+  });
+}
+
+function solutionInfo() {
+  const xml = readFileSync(join(projectRoot, "src/Other/Solution.xml"), "utf8");
+  return {
+    uniqueName: /<UniqueName>([^<]+)<\/UniqueName>/.exec(xml)[1].trim(),
+    version: /<Version>([^<]+)<\/Version>/.exec(xml)[1].trim(),
+  };
+}
+
+run("node", ["scripts/bump-pcf-manifest-version.mjs", MANIFEST]);
+if (!buildOnly) run("pac", ["env", "select", "--environment", ENVIRONMENT]);
+run("pac", ["solution", "version", "--strategy", "Solution", "--solutionPath", "src/Other/Solution.xml"]);
+run("dotnet", ["build", "powermaster.cdsproj", "-c", "Release"]);
+run("node", ["scripts/name-solution-artifacts.mjs", "."]);
+
+const { uniqueName, version } = solutionInfo();
+const suffix = useManaged ? "managed" : "unmanaged";
+const packagePath = join("bin", "Release", `${uniqueName}_${version}-${suffix}.zip`);
+
+if (!existsSync(join(projectRoot, packagePath))) {
+  console.error(`\nExpected package not found: ${packagePath}`);
+  process.exit(1);
+}
+
+if (buildOnly) {
+  console.log(`\nBuilt ${uniqueName} ${version}. Nothing imported (--build).`);
+  process.exit(0);
+}
+
+console.log(`\nImporting ${suffix} package: ${packagePath}`);
+
+// `pac solution import` exits 0 even when the import fails — it reports the failure on
+// stdout and nothing else. Capture the output and read it, or this script would announce a
+// successful deployment that never happened.
+const result = spawnSync(
+  "pac",
+  ["solution", "import", "--path", packagePath, "--publish-changes"],
+  { cwd: projectRoot, encoding: "utf8", shell: process.platform === "win32" },
+);
+
+const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+process.stdout.write(output);
+
+const failed =
+  result.status !== 0 || /\b(Error|FAILURE|failed)\b/i.test(output) || !!result.error;
+if (failed) {
+  console.error(`\nImport FAILED for ${uniqueName} ${version} (${suffix}).`);
+  process.exit(1);
+}
+console.log(`\nImported ${uniqueName} ${version} (${suffix}).`);

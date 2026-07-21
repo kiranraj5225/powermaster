@@ -1,0 +1,34 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Deploy datatable to Dataverse (unmanaged)",
+      "detail": "Bumps versions, builds managed + unmanaged packages, imports the unmanaged one.",
+      "type": "shell",
+      "command": "node scripts/deploy.mjs",
+      "options": { "cwd": "c:/Users/KR/Workspace/pcf/powermaster" },
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    },
+    {
+      "label": "Build datatable solution (no import)",
+      "detail": "Bumps versions and builds both packages into bin/Release. Does not contact the environment.",
+      "type": "shell",
+      "command": "node scripts/deploy.mjs --build",
+      "options": { "cwd": "c:/Users/KR/Workspace/pcf/powermaster" },
+      "problemMatcher": [],
+      "group": "build",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    }
+  ]
+}

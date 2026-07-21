@@ -1,0 +1,25 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# Dependencies
+node_modules/
+
+# msbuild output directories
+/bin
+/obj
+
+# PCF build output
+controls/**/out/
+controls/**/generated/
+
+# MSBuild Binary and Structured Log
+*.binlog
+
+# Editor / OS
+.vs/
+.DS_Store
+Thumbs.db
+
+# Local auth or environment overrides
+*.pfx
+.env
+.env.local
