@@ -10,8 +10,8 @@ Prebuilt packages live in [`dist/`](dist).
 
 | Package | Use it for |
 |---|---|
-| [powermaster_1.0.30-unmanaged.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.30-unmanaged.zip) | Development environments, where you still want to edit the solution. |
-| [powermaster_1.0.30-managed.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.30-managed.zip) | Test, UAT and production, where the solution should be locked. |
+| [powermaster_1.0.31-unmanaged.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.31-unmanaged.zip) | Development environments, where you still want to edit the solution. |
+| [powermaster_1.0.31-managed.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.31-managed.zip) | Test, UAT and production, where the solution should be locked. |
 
 > **Pick one mode per environment and stay with it.** Dataverse refuses to import a package
 > whose mode differs from the solution already installed:
@@ -28,7 +28,7 @@ Prebuilt packages live in [`dist/`](dist).
 
 ```bash
 pac auth create --environment https://<your-org>.crm.dynamics.com/
-pac solution import --path powermaster_1.0.30-unmanaged.zip --publish-changes
+pac solution import --path powermaster_1.0.31-unmanaged.zip --publish-changes
 ```
 
 Then in a canvas app: **Insert** → **Get more components** → **Code** → **datatable**.

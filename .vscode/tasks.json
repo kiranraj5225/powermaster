@@ -6,7 +6,7 @@
       "detail": "Bumps versions, builds managed + unmanaged packages, imports the managed one.",
       "type": "shell",
       "command": "node scripts/deploy.mjs",
-      "options": { "cwd": "c:/Users/KR/Workspace/pcf/powermaster" },
+      "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": [],
       "group": {
         "kind": "build",
@@ -22,7 +22,7 @@
       "detail": "Bumps versions and builds both packages into bin/Release. Does not contact the environment.",
       "type": "shell",
       "command": "node scripts/deploy.mjs --build",
-      "options": { "cwd": "c:/Users/KR/Workspace/pcf/powermaster" },
+      "options": { "cwd": "${workspaceFolder}" },
       "problemMatcher": [],
       "group": "build",
       "presentation": {

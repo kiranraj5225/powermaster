@@ -10,8 +10,8 @@ Prebuilt packages live in [`dist/`](../../dist).
 
 | Package                                                                                                                        | Use it for                                                           |
 | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| [powermaster_1.0.30-unmanaged.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.30-unmanaged.zip) | Development environments, where you still want to edit the solution. |
-| [powermaster_1.0.30-managed.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.30-managed.zip)     | Test, UAT and production, where the solution should be locked.       |
+| [powermaster_1.0.31-unmanaged.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.31-unmanaged.zip) | Development environments, where you still want to edit the solution. |
+| [powermaster_1.0.31-managed.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.31-managed.zip)     | Test, UAT and production, where the solution should be locked.       |
 
 Pick one and stay with it per environment. Dataverse refuses to import a package whose mode
 differs from the solution already installed — you have to uninstall the existing solution
@@ -23,7 +23,7 @@ before switching a given environment between managed and unmanaged.
    **Import**. Or from the CLI:
    ```bash
    pac auth create --environment https://<your-org>.crm.dynamics.com/
-   pac solution import --path powermaster_1.0.30-unmanaged.zip --publish-changes
+   pac solution import --path powermaster_1.0.31-unmanaged.zip --publish-changes
    ```
 2. In your canvas app: **Insert** → **Get more components** → **Code** tab → **datatable**.
 3. Bind `items` to your table, then set the properties below. Only `items` is required;
@@ -38,9 +38,19 @@ node scripts/deploy.mjs                  # builds, then imports the managed pack
 node scripts/deploy.mjs --unmanaged      # imports the unmanaged package instead
 ```
 
+The import goes to whichever environment `pac auth` currently has selected. To pin a
+specific one without editing the script, set `PAC_ENVIRONMENT_URL`:
+
+```bash
+# PowerShell
+$env:PAC_ENVIRONMENT_URL = "https://<your-org>.crm.dynamics.com/"; node scripts/deploy.mjs
+# bash
+PAC_ENVIRONMENT_URL="https://<your-org>.crm.dynamics.com/" node scripts/deploy.mjs
+```
+
 Each run bumps the control version and the solution build number, so a fresh import is
 always distinguishable from the one before it. The control's display name carries its
-version (`datatable (v0.0.30)`), which is the quickest way to confirm in the maker that an
+version (`datatable (v0.0.34)`), which is the quickest way to confirm in the maker that an
 import actually landed.
 
 ## Quick start

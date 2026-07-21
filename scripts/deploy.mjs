@@ -21,7 +21,10 @@ const args = new Set(process.argv.slice(2));
 const buildOnly = args.has("--build");
 const useUnmanaged = args.has("--unmanaged");
 
-const ENVIRONMENT = "https://<your-org>.crm.dynamics.com/";
+// Target environment. Set PAC_ENVIRONMENT_URL to pin a specific one; leave it unset and the
+// import goes to whichever environment `pac auth` already has selected. Deliberately not
+// hardcoded — this repo is public, and a baked-in URL would point every clone at one org.
+const ENVIRONMENT = process.env.PAC_ENVIRONMENT_URL?.trim() ?? "";
 const MANIFEST = "controls/datatable/datatable/ControlManifest.Input.xml";
 
 function run(command, commandArgs) {
@@ -43,7 +46,8 @@ function solutionInfo() {
 }
 
 run("node", ["scripts/bump-pcf-manifest-version.mjs", MANIFEST]);
-if (!buildOnly) run("pac", ["env", "select", "--environment", ENVIRONMENT]);
+// With no URL configured, skip the select and let the active pac auth profile stand.
+if (!buildOnly && ENVIRONMENT) run("pac", ["env", "select", "--environment", ENVIRONMENT]);
 run("node", ["scripts/bump-solution-version.mjs"]);
 run("dotnet", ["build", "powermaster.cdsproj", "-c", "Release"]);
 run("node", ["scripts/name-solution-artifacts.mjs", "."]);
