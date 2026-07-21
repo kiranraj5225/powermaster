@@ -3,9 +3,13 @@
 // commands because `&&` is not a valid separator in Windows PowerShell 5.1, so the same
 // task line cannot work across the shells VS Code might pick.
 //
-//   node scripts/deploy.mjs            build both packages, import the unmanaged one
-//   node scripts/deploy.mjs --build    build only, no environment contact
-//   node scripts/deploy.mjs --managed  import the managed package instead
+//   node scripts/deploy.mjs              build both packages, import the managed one
+//   node scripts/deploy.mjs --build      build only, no environment contact
+//   node scripts/deploy.mjs --unmanaged  import the unmanaged package instead
+//
+// Managed is the default because that is how the solution is installed in the target
+// environment. Dataverse only updates a solution when the modes match, so importing the
+// unmanaged package fails until the managed one is uninstalled.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -15,7 +19,7 @@ import { fileURLToPath } from "node:url";
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = new Set(process.argv.slice(2));
 const buildOnly = args.has("--build");
-const useManaged = args.has("--managed");
+const useUnmanaged = args.has("--unmanaged");
 
 const ENVIRONMENT = "https://<your-org>.crm.dynamics.com/";
 const MANIFEST = "controls/datatable/datatable/ControlManifest.Input.xml";
@@ -45,7 +49,7 @@ run("dotnet", ["build", "powermaster.cdsproj", "-c", "Release"]);
 run("node", ["scripts/name-solution-artifacts.mjs", "."]);
 
 const { uniqueName, version } = solutionInfo();
-const suffix = useManaged ? "managed" : "unmanaged";
+const suffix = useUnmanaged ? "unmanaged" : "managed";
 const packagePath = join("bin", "Release", `${uniqueName}_${version}-${suffix}.zip`);
 
 if (!existsSync(join(projectRoot, packagePath))) {

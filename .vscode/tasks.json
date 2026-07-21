@@ -2,8 +2,8 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Deploy datatable to Dataverse (unmanaged)",
-      "detail": "Bumps versions, builds managed + unmanaged packages, imports the unmanaged one.",
+      "label": "Deploy datatable to Dataverse (managed)",
+      "detail": "Bumps versions, builds managed + unmanaged packages, imports the managed one.",
       "type": "shell",
       "command": "node scripts/deploy.mjs",
       "options": { "cwd": "c:/Users/KR/Workspace/pcf/powermaster" },
