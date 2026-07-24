@@ -1338,36 +1338,9 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       this.logDiagnostic("export: progress", { page: run.pagesVisited, rows: run.rows.length });
     }
 
-    // A page that adds nothing is ambiguous — it can mean the data is exhausted, or it can
-    // mean a host throttle (observed after ~30k records of rapid requests) returning a stale,
-    // already-seen page while still claiming more exists. It is retried, with a longer pause
-    // than the normal pacing, before being trusted as the real end: a genuine end keeps
-    // returning nothing new across the retries, a throttle recovers once it clears.
-    if (added === 0 && !elasticSaysDone && run.emptyStreak < EXPORT_EMPTY_RETRY_LIMIT) {
-      run.emptyStreak++;
-      this.logDiagnostic("export: no new records, retrying", {
-        page: run.pagesVisited,
-        recordsOnPage,
-        attempt: run.emptyStreak,
-        limit: EXPORT_EMPTY_RETRY_LIMIT,
-      });
-      // Re-fire the SAME page (lastRequestedPage is unchanged): the earlier attempt at this
-      // page is what came back with nothing new, so this asks for it again after a pause.
-      this.scheduleExportPage(
-        dataset,
-        run.lastRequestedPage,
-        EXPORT_EMPTY_RETRY_DELAY_MS,
-        "request: export retry → loadExactPage",
-        { page: run.lastRequestedPage, attempt: run.emptyStreak },
-      );
-      return;
-    }
-
-    const stopReason = elasticSaysDone
-      ? "elastic hasNextPage=false"
-      : added === 0
-        ? `no-new-records after ${EXPORT_EMPTY_RETRY_LIMIT} retries (host repeated a page or getRecordId is not unique)`
-        : null;
+    const stopReason = dataset.paging?.hasNextPage === false
+      ? "host says hasNextPage=false"
+      : null;
     const exhausted = stopReason != null;
 
     if (!exhausted && dataset.paging) {
