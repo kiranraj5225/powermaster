@@ -236,6 +236,29 @@ coming down. Compare it against the network timing for the same call: a large ga
 client-side work, not the fetch. `projected rows` reports the cost of turning records into
 rows, and only appears on a cache miss.
 
+A mechanical reset+refresh (`refresh → reset + refresh`, `pageSize → reset + refresh`,
+`sort → reset + refresh`, and both of export's) increments the request count but prints
+nothing — it carries no information beyond "a reset happened", and one per action was most
+of the console noise on a large table.
+
+### Export logging
+
+An export can walk hundreds of pages, so its logging is deliberately sparse:
+
+```
+[datatable] export: started    { columns: ["cr8fd_firstname", "cr8fd_email"], fromPage: 1 }
+[datatable] export: progress   { page: 20, rows: 10000 }
+[datatable] export: progress   { page: 40, rows: 20000 }
+...
+[datatable] export: complete   { rows: 100000, columns: 2, pages: 201, requests: 203, elapsedMs: 41822, stoppedBecause: { reason: "no-new-records (...)", recordsOnPage: 0, pageSize: 500, shortPage: false, hostHasNextPage: undefined } }
+```
+
+`export: progress` prints every 20th page rather than every page. The generic `settled:` and
+`projected rows` logs are suppressed for the duration of an export — they would otherwise
+fire once per page, which is most of the volume on a large export and not information the
+export's own logs don't already carry. `stoppedBecause` on the final line is the one place
+the stop decision is explained, rather than repeating it on every page.
+
 ## Performance notes
 
 `updateView` fires for container resizes and output changes as well as for new data, so the
@@ -280,9 +303,18 @@ the display name. An exact field-name match is claimed first and each column is 
 once, so a broad alias cannot steal a column from the field that names it exactly — notably
 `key` accepts `name`, which would otherwise capture a table's primary Name column.
 
+> **Map every field in the studio.** A canvas app only forwards the columns you add to the
+> dataset's **Fields** list, not every field in the collection. Select the control → the
+> `actionConfig` dataset → **Fields** → **Add field**, and add each field you set in the
+> collection — `key`, `label`, `icon`, `variant`, `color`, `size`, `actionOrder`, `tooltip`,
+> `groupId`, `groupLabel`, `overflow`. A classic symptom of a partial mapping is buttons that
+> show their icon (that field was mapped) but have no label and all share the default blue
+> colour (`label` and `color` were not).
+
 If a field comes out blank at runtime, switch on `enableDiagnostics`: the control logs every
-available config column alongside what each canonical field resolved to, and which fields
-resolved to nothing.
+available config column alongside what each canonical field resolved to (`actionConfig: field
+mapping`), and a `actionConfig: fields not mapped` line naming any expected field that never
+reached the control.
 
 | Canonical field | Accepted aliases (case/space/punct insensitive)                             |
 | --------------- | --------------------------------------------------------------------------- |
@@ -358,6 +390,15 @@ so a config written before these existed keeps behaving exactly as it did:
 Both lists follow the same `index` order as the display, so the workbook matches the table.
 Rows with no `index` still count, ordered after the positioned ones.
 
+> **Map the fields in the studio.** A canvas app only forwards the columns you add to the
+> dataset's **Fields** list, not every field in the collection. Select the control → the
+> `columnConfig` dataset → **Fields** → **Add field**, and add `logicalName`, `index`,
+> `visible` and `exportable`. If `logicalName` is not mapped the control receives an empty
+> config and falls back to showing every column; if `visible` is not mapped, `visible: false`
+> is silently ignored. Set `enableDiagnostics = true` and check the console for
+> `columnConfig: field mapping` to see exactly which fields reached the control — a
+> `columnConfig: NOT USABLE` line names the missing field.
+
 ## Selection
 
 `selectionMode` controls the behaviour:
@@ -409,8 +450,21 @@ workbook — written directly, with no spreadsheet library and so no bundle cost
 - **Types**: numeric values stay numeric so Excel can sum them. Everything else exports as
   the formatted text shown in the table, which keeps identifiers such as `000123` intact
   rather than letting Excel round or strip them.
-- **Limits**: the walk stops at 500 pages or 100,000 rows, whichever comes first, so a
-  misreporting host cannot loop forever.
+- **No row or page cap**: the walk runs until the data genuinely ends, so the whole dataset
+  is exported however large it is. A short page (fewer records than the page size) is
+  *not* treated as the end — some hosts hand back a partial batch mid-walk without the
+  query actually being exhausted, which previously cut exports short well before the real
+  end. The only things that stop the walk are a page that adds no new record (the seen-set
+  dedup catches a host repeating a page) or, on Elastic sources only, an explicit
+  `hasNextPage=false`.
+- **Paced, not a tight loop**: there is a short pause (~300ms) before every page request.
+  Firing requests back-to-back was tripping a host throttle after ~30k records, which then
+  returned stale, already-seen pages while still reporting more existed — the export would
+  end early at a point that varied run to run. Pacing keeps the burst under that threshold.
+  The trade is time: a large export is many paced round trips, so a 100k-row table takes a
+  few minutes, not seconds. Watch progress live via the footer's `Loaded:` count, or the
+  console with `enableDiagnostics` on. A page that still comes back with nothing new is
+  retried a few times with a longer pause before the walk trusts it as the real end.
 - `exportFileName` sets the name (default `export`); the `.xlsx` extension is added if
   missing, and the same name becomes the sheet name, sanitised to Excel's rules.
 
@@ -486,16 +540,38 @@ Backward-compatible aliases:
 
 - Page sizes: `50, 100, 500, 1000, 2000`.
 - Default page size: `500` (forced once on first load).
-- Paging is server-driven and loads one page at a time. `loadNextPage(true)` /
-  `loadPreviousPage(true)` are called with `loadOnlyNewPage = true` so the host returns
-  just the requested page instead of the whole accumulated range — without this the
-  payload grows with every page and large datasets stall.
+- Paging is server-driven and loads one page at a time.
+
+### `loadExactPage` experiment
+
+Every paging call site requests an absolute page number via `dataset.paging.loadExactPage(n)`
+— Next, Previous, and the export walk alike — rather than asking the host to advance its own
+internal cursor via `loadNextPage(true)`/`loadPreviousPage(true)`. Prompted by Microsoft's own
+reference sample, [powercat-code-components/DetailsList](https://github.com/microsoft/powercat-code-components/tree/main/DetailsList),
+which uses `loadExactPage` exclusively and never calls `loadNextPage`/`loadPreviousPage` at
+all. The hypothesis: a rapid, unpaused burst of `loadNextPage` calls (exactly what the export
+walk does) is a plausible way for a host's internal "current page" cursor to lose track under
+load — which would surface as sporadic empty pages at inconsistent points between runs, which
+is what was observed here before this change. `loadExactPage` does not depend on any such
+cursor.
+
+The previous `loadNextPage`/`loadPreviousPage(true)` calls are left in the source, commented
+out immediately next to their `loadExactPage` replacement, so this can be compared or rolled
+back without reconstructing it. The last-page detection logic itself — short pages don't end
+an export, `hasNextPage` is only trusted on Elastic, an empty page gets retried before being
+trusted as the real end — is unchanged; only which API call requests the page has changed.
 - The page cursor is tracked by the control, because canvas does not report a reliable
   `firstPageNumber`. It resets to page 1 on search, sort, refresh, and page-size change.
 - `totalResultCount` is only reliable on **Elastic** tables. Set `dataSourceType` to match
   the bound source: on `Standard` and `Other` the total is ignored entirely and the footer
-  shows `Page N` with a `Showing:` count, omitting the total and the page count rather
-  than rendering `-1` or a capped value.
+  omits it and the page count rather than rendering `-1` or a capped value.
+- The footer shows two counts, since `loadNextPage(true)` keeps only the current page in
+  the dataset rather than accumulating:
+  - **Showing** — the current page's record count (`dataset.sortedRecordIds.length`).
+  - **Loaded** — unique records pulled into memory for the whole current query so far.
+    On plain browsing this stays close to Showing; during an export it climbs page by page
+    as a live progress indicator, since the export walk drives the same `items` dataset.
+    It resets to 0 whenever a fresh query starts (search, sort, refresh, page size, export).
 - `hasNextPage` is also only reliable on **Elastic** tables — canvas leaves it `true` past
   the end of the data — so Next is decided without it elsewhere:
   - Records returned **equal** the page size: a further page may exist, Next is enabled.
@@ -518,5 +594,10 @@ Backward-compatible aliases:
 - A genuinely empty binding is resolved by a grace timer instead (3s). The wait restarts
   while the host is still fetching, up to 8 times, so a slow first load keeps its skeleton
   while an empty table still settles promptly.
+- A load is considered settled once the host has gone quiet for 600ms after the request was
+  issued, regardless of what its `loading` flag reports. Some hosts (observed on a plain
+  refresh) never flip `loading` back to `false` at all; without this override the skeleton
+  could only come down via the 2s hard safety timer, or not at all if that path had its own
+  issue.
 - The progress bar above the header is active during an export, which walks every page and
   so outlasts any single load. Ordinary loading uses the skeleton alone.

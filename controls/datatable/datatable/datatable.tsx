@@ -30,6 +30,10 @@ export interface ActionButtonConfig {
   visibleWhen?: (row: Record<string, unknown>) => boolean;
   enabledWhen?: (row: Record<string, unknown>) => boolean;
   actionOrder?: number;
+  /** Per-button overrides in pixels. Fall back to the `size` preset when unset. */
+  iconSize?: number;
+  buttonWidth?: number;
+  buttonHeight?: number;
 }
 
 export interface TableColumn {
@@ -121,7 +125,10 @@ export interface DatatableProps {
     pageSize: number;
     totalCount: number;
     totalCountKnown: boolean;
+    /** Current page's record count — footer "Showing". */
     loadedCount: number;
+    /** Unique records loaded in memory for the whole query so far — footer "Loaded". */
+    loadedInMemoryCount: number;
     hasNext: boolean;
     hasPrevious: boolean;
   };
@@ -202,15 +209,15 @@ interface Palette {
 }
 
 const PALETTES: Record<string, Palette> = {
-  blue:    { bg: "#2563eb", bgHover: "#1d4ed8", fg: "#ffffff", border: "#1d4ed8" },
-  green:   { bg: "#16a34a", bgHover: "#15803d", fg: "#ffffff", border: "#15803d" },
-  grass:   { bg: "#16a34a", bgHover: "#15803d", fg: "#ffffff", border: "#15803d" },
-  red:     { bg: "#dc2626", bgHover: "#b91c1c", fg: "#ffffff", border: "#b91c1c" },
+  blue: { bg: "#2563eb", bgHover: "#1d4ed8", fg: "#ffffff", border: "#1d4ed8" },
+  green: { bg: "#16a34a", bgHover: "#15803d", fg: "#ffffff", border: "#15803d" },
+  grass: { bg: "#16a34a", bgHover: "#15803d", fg: "#ffffff", border: "#15803d" },
+  red: { bg: "#dc2626", bgHover: "#b91c1c", fg: "#ffffff", border: "#b91c1c" },
   crimson: { bg: "#dc2626", bgHover: "#b91c1c", fg: "#ffffff", border: "#b91c1c" },
-  gray:    { bg: "#475569", bgHover: "#334155", fg: "#ffffff", border: "#334155" },
-  slate:   { bg: "#475569", bgHover: "#334155", fg: "#ffffff", border: "#334155" },
-  amber:   { bg: "#d97706", bgHover: "#b45309", fg: "#ffffff", border: "#b45309" },
-  violet:  { bg: "#7c3aed", bgHover: "#6d28d9", fg: "#ffffff", border: "#6d28d9" },
+  gray: { bg: "#475569", bgHover: "#334155", fg: "#ffffff", border: "#334155" },
+  slate: { bg: "#475569", bgHover: "#334155", fg: "#ffffff", border: "#334155" },
+  amber: { bg: "#d97706", bgHover: "#b45309", fg: "#ffffff", border: "#b45309" },
+  violet: { bg: "#7c3aed", bgHover: "#6d28d9", fg: "#ffffff", border: "#6d28d9" },
 };
 
 function paletteFor(color: string | undefined): Palette {
@@ -228,9 +235,9 @@ const RADIUS_PX: Record<NonNullable<ActionButtonConfig["radius"]>, string> = {
 };
 
 const SIZE_SPEC: Record<NonNullable<ActionButtonConfig["size"]>, { padY: string; padX: string; font: string; icon: number; minH: string }> = {
-  "1": { padY: "4px",  padX: "10px", font: "12px", icon: 14, minH: "24px" },
-  "2": { padY: "6px",  padX: "14px", font: "13px", icon: 16, minH: "30px" },
-  "3": { padY: "8px",  padX: "18px", font: "14px", icon: 18, minH: "34px" },
+  "1": { padY: "4px", padX: "10px", font: "12px", icon: 14, minH: "24px" },
+  "2": { padY: "6px", padX: "14px", font: "13px", icon: 16, minH: "30px" },
+  "3": { padY: "8px", padX: "18px", font: "14px", icon: 18, minH: "34px" },
   "4": { padY: "10px", padX: "22px", font: "15px", icon: 20, minH: "40px" },
 };
 
@@ -587,6 +594,9 @@ function ActionButton({ config, row, onClick }: ActionButtonProps): React.ReactE
     border = `1px solid ${palette.border}`;
   }
 
+  // Per-button pixel overrides win over the size preset when supplied.
+  const iconPx = config.iconSize && config.iconSize > 0 ? config.iconSize : sizeSpec.icon;
+
   const buttonStyle: React.CSSProperties = {
     display: "inline-flex",
     alignItems: "center",
@@ -605,6 +615,12 @@ function ActionButton({ config, row, onClick }: ActionButtonProps): React.ReactE
     cursor: enabled ? "pointer" : "not-allowed",
     opacity: enabled ? 1 : 0.5,
     whiteSpace: "nowrap",
+    ...(config.buttonWidth && config.buttonWidth > 0
+      ? { width: `${config.buttonWidth}px`, padding: `${sizeSpec.padY} 0` }
+      : {}),
+    ...(config.buttonHeight && config.buttonHeight > 0
+      ? { height: `${config.buttonHeight}px`, minHeight: `${config.buttonHeight}px` }
+      : {}),
   };
 
   const hasLabel = typeof config.label === "string" && config.label.length > 0;
@@ -619,7 +635,7 @@ function ActionButton({ config, row, onClick }: ActionButtonProps): React.ReactE
       onClick={() => onClick(config, row)}
       aria-label={config.label ?? config.key}
     >
-      {Icon ? <Icon width={sizeSpec.icon} height={sizeSpec.icon} /> : null}
+      {Icon ? <Icon width={iconPx} height={iconPx} /> : null}
       {hasLabel && !iconOnly ? (
         <span style={{ display: "inline-block" }}>{config.label}</span>
       ) : null}
@@ -1219,50 +1235,50 @@ export const Datatable: React.FC<DatatableProps> = (props) => {
                   .filter(Boolean)
                   .join(" ");
                 return (
-                <tr
-                  key={tr.id}
-                  className={rowClass}
-                  style={sx.row}
-                  aria-selected={selectionEnabled ? isSelected : undefined}
-                  onClick={selectionEnabled ? () => toggleRow(recordId) : undefined}
-                >
-                  {selectionEnabled ? (
-                    <td style={{ ...styles.td, ...sx.body, ...styles.selectCell }}>
-                      <input
-                        type={selectionMode === "Multiple" ? "checkbox" : "radio"}
-                        checked={isSelected}
-                        onChange={() => toggleRow(recordId)}
-                        // The row already handles the click; without this the event would
-                        // reach it too and immediately undo the toggle.
-                        onClick={(e) => e.stopPropagation()}
-                        aria-label={isSelected ? "Deselect row" : "Select row"}
-                      />
-                    </td>
-                  ) : null}
-                  {tr.getVisibleCells().map((cell) => {
-                    const col = columnsByKey[cell.column.id];
-                    const isAction = col?.type === "action";
-                    // A resized or explicitly sized column trims at its own width rather
-                    // than the shared default.
-                    const width = columnWidths[cell.column.id] ?? col?.widthPx;
-                    const text = isAction ? "" : tr.original.values[cell.column.id] ?? "";
-                    // Empty cells get no tooltip at all, rather than an empty one.
-                    const title = text === "" ? undefined : text;
-                    return (
-                      <td
-                        key={cell.id}
-                        style={{
-                          ...(isAction ? styles.tdAction : styles.td),
-                          ...sx.body,
-                          ...(width && !isAction ? { maxWidth: `${width}px` } : {}),
-                        }}
-                        title={title}
-                      >
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  <tr
+                    key={tr.id}
+                    className={rowClass}
+                    style={sx.row}
+                    aria-selected={selectionEnabled ? isSelected : undefined}
+                    onClick={selectionEnabled ? () => toggleRow(recordId) : undefined}
+                  >
+                    {selectionEnabled ? (
+                      <td style={{ ...styles.td, ...sx.body, ...styles.selectCell }}>
+                        <input
+                          type={selectionMode === "Multiple" ? "checkbox" : "radio"}
+                          checked={isSelected}
+                          onChange={() => toggleRow(recordId)}
+                          // The row already handles the click; without this the event would
+                          // reach it too and immediately undo the toggle.
+                          onClick={(e) => e.stopPropagation()}
+                          aria-label={isSelected ? "Deselect row" : "Select row"}
+                        />
                       </td>
-                    );
-                  })}
-                </tr>
+                    ) : null}
+                    {tr.getVisibleCells().map((cell) => {
+                      const col = columnsByKey[cell.column.id];
+                      const isAction = col?.type === "action";
+                      // A resized or explicitly sized column trims at its own width rather
+                      // than the shared default.
+                      const width = columnWidths[cell.column.id] ?? col?.widthPx;
+                      const text = isAction ? "" : tr.original.values[cell.column.id] ?? "";
+                      // Empty cells get no tooltip at all, rather than an empty one.
+                      const title = text === "" ? undefined : text;
+                      return (
+                        <td
+                          key={cell.id}
+                          style={{
+                            ...(isAction ? styles.tdAction : styles.td),
+                            ...sx.body,
+                            ...(width && !isAction ? { maxWidth: `${width}px` } : {}),
+                          }}
+                          title={title}
+                        >
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      );
+                    })}
+                  </tr>
                 );
               })
             )}
@@ -1287,7 +1303,8 @@ export const Datatable: React.FC<DatatableProps> = (props) => {
               Total: <strong>{paging.totalCount}</strong> ·{" "}
             </>
           ) : null}
-          Showing: <strong>{paging.loadedCount}</strong>
+          Loaded: <strong>{paging.loadedInMemoryCount}</strong> · Showing:{" "}
+          <strong>{paging.loadedCount}</strong>
         </span>
         <div style={styles.spacer} />
         <label>
