@@ -41,6 +41,21 @@ const FIRST_LOAD_GRACE_MS = 3000;
 // for ever.
 const FIRST_LOAD_MAX_WAITS = 8;
 
+// How often the export walk prints a progress line — every Nth page rather than every page,
+// which was most of the console noise on a large export.
+const EXPORT_PROGRESS_EVERY_PAGES = 20;
+
+// A page that adds no new record is retried this many times, with a pause between attempts,
+// before the walk trusts it as the real end rather than a transient host hiccup.
+const EXPORT_EMPTY_RETRY_LIMIT = 4;
+const EXPORT_EMPTY_RETRY_DELAY_MS = 1200;
+
+// Pause before EVERY export page request (not just retries). Firing requests back-to-back
+// with no gap tripped a host throttle around ~30k records that then returned stale, already-
+// seen pages while still claiming more existed; pacing keeps the burst under that threshold.
+// The trade is speed: a large export becomes many paced round trips rather than a tight loop.
+const EXPORT_PAGE_PACING_MS = 2000;
+
 // Aliases accepted in the actionConfig dataset, mapped to canonical field names.
 const ACTION_FIELD_ALIASES: Record<string, string[]> = {
   groupId:       ["groupid", "actiongroupid", "columnid", "groupkey"],
@@ -59,7 +74,10 @@ const ACTION_FIELD_ALIASES: Record<string, string[]> = {
   visibleWhen:   ["visiblewhen", "visibleexpression", "showwhen"],
   enabledWhen:   ["enabledwhen", "enabledexpression"],
   actionOrder:   ["actionorder", "buttonorder", "order"],
-  widthPx:       ["widthpx", "columnwidth", "width"],
+  widthPx:       ["widthpx", "columnwidth"],
+  iconSize:      ["iconsize", "iconwidth"],
+  buttonWidth:   ["buttonwidth", "btnwidth", "width"],
+  buttonHeight:  ["buttonheight", "btnheight", "height"],
 };
 
 // Aliases accepted in the columnConfig dataset.
@@ -206,7 +224,14 @@ function buildAliasIndex(dataset: DataSet, aliases: Record<string, string[]>): R
 
 function readField(record: EntityRecord, fieldLogical: string | undefined): unknown {
   if (!fieldLogical) return undefined;
-  return record.getValue(fieldLogical);
+  const raw = record.getValue(fieldLogical);
+  // A canvas collection surfaces its column values through getFormattedValue; getValue
+  // returns null there. The data-cell path already falls back this way, which is why data
+  // columns render while config datasets (read only through here) came back empty. A real
+  // false or 0 is kept — only null/blank falls through.
+  if (raw != null && raw !== "") return raw;
+  const formatted = record.getFormattedValue?.(fieldLogical);
+  return formatted != null && formatted !== "" ? formatted : raw;
 }
 
 function readFieldAsString(record: EntityRecord, fieldLogical: string | undefined): string | undefined {
@@ -279,49 +304,115 @@ interface ActionGroupSpec {
   buttons: ActionButtonConfig[];
 }
 
+/**
+ * Column names to try when reading one canonical action field, most specific first:
+ * the column the alias index resolved (a Dataverse table's prefixed logical name), then the
+ * field's own name in a few casings, then its aliases. Probing the names directly — not only
+ * the resolved column — lets a canvas collection be read even when the field never made it
+ * into the dataset's column list, which is the failure mode that left buttons unstyled.
+ */
+function actionFieldCandidates(canonical: string, resolved: string | undefined): string[] {
+  const names: string[] = [];
+  if (resolved) names.push(resolved);
+  names.push(canonical, canonical.toLowerCase());
+  for (const alias of ACTION_FIELD_ALIASES[canonical] ?? []) names.push(alias);
+  return Array.from(new Set(names));
+}
+
+/**
+ * First non-empty value across the candidate names, read through getValue and then
+ * getFormattedValue. Canvas collections surface values through getFormattedValue and return
+ * null from getValue; a missing column throws from either, so both are guarded.
+ */
+function probeField(record: EntityRecord, candidates: string[]): unknown {
+  for (const name of candidates) {
+    let raw: unknown = null;
+    try {
+      raw = record.getValue(name);
+    } catch {
+      // Not a column on this record — try the next candidate.
+    }
+    if (raw != null && raw !== "") return raw;
+    let formatted: string | null | undefined;
+    try {
+      formatted = record.getFormattedValue?.(name);
+    } catch {
+      // Ditto.
+    }
+    if (formatted != null && formatted !== "") return formatted;
+  }
+  return undefined;
+}
+
+function probeString(record: EntityRecord, candidates: string[]): string | undefined {
+  const raw = probeField(record, candidates);
+  if (raw == null) return undefined;
+  if (typeof raw === "string") return raw;
+  if (typeof raw === "number" || typeof raw === "boolean") return String(raw);
+  return undefined;
+}
+
+function probeNumber(record: EntityRecord, candidates: string[]): number | undefined {
+  const raw = probeField(record, candidates);
+  if (raw == null || raw === "") return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 function parseActionConfig(dataset: DataSet): ActionGroupSpec[] {
   if (!dataset?.sortedRecordIds || dataset.sortedRecordIds.length === 0) return [];
-  const fieldIndex = buildAliasIndex(dataset, ACTION_FIELD_ALIASES);
+
+  // Resolve column names once (for Dataverse tables), then build the candidate list per
+  // field so each record read is a cheap lookup.
+  const resolved = buildAliasIndex(dataset, ACTION_FIELD_ALIASES);
+  const cand: Record<string, string[]> = {};
+  for (const canonical of Object.keys(ACTION_FIELD_ALIASES)) {
+    cand[canonical] = actionFieldCandidates(canonical, resolved[canonical]);
+  }
+
   const groups = new Map<string, ActionGroupSpec>();
 
   for (const recordId of dataset.sortedRecordIds) {
     const record = dataset.records[recordId];
     if (!record) continue;
 
-    const groupId = readFieldAsString(record, fieldIndex.groupId) ?? "actions";
+    const groupId = probeString(record, cand.groupId) ?? "actions";
     const button: ActionButtonConfig = {
-      key: readFieldAsString(record, fieldIndex.key) ?? recordId,
-      label: readFieldAsString(record, fieldIndex.label),
-      icon: readFieldAsString(record, fieldIndex.icon),
-      variant: readFieldAsString(record, fieldIndex.variant) as ActionButtonConfig["variant"],
-      size: readFieldAsString(record, fieldIndex.size) as ActionButtonConfig["size"],
-      radius: readFieldAsString(record, fieldIndex.radius) as ActionButtonConfig["radius"],
-      color: readFieldAsString(record, fieldIndex.color),
-      tooltip: readFieldAsString(record, fieldIndex.tooltip),
-      visibleWhen: compileRule(readFieldAsString(record, fieldIndex.visibleWhen)),
-      enabledWhen: compileRule(readFieldAsString(record, fieldIndex.enabledWhen)),
-      actionOrder: readFieldAsNumber(record, fieldIndex.actionOrder),
+      key: probeString(record, cand.key) ?? recordId,
+      label: probeString(record, cand.label),
+      icon: probeString(record, cand.icon),
+      variant: probeString(record, cand.variant) as ActionButtonConfig["variant"],
+      size: probeString(record, cand.size) as ActionButtonConfig["size"],
+      radius: probeString(record, cand.radius) as ActionButtonConfig["radius"],
+      color: probeString(record, cand.color),
+      tooltip: probeString(record, cand.tooltip),
+      visibleWhen: compileRule(probeString(record, cand.visibleWhen)),
+      enabledWhen: compileRule(probeString(record, cand.enabledWhen)),
+      actionOrder: probeNumber(record, cand.actionOrder),
+      iconSize: probeNumber(record, cand.iconSize),
+      buttonWidth: probeNumber(record, cand.buttonWidth),
+      buttonHeight: probeNumber(record, cand.buttonHeight),
     };
 
     let group = groups.get(groupId);
     if (!group) {
       group = {
         groupId,
-        groupOrder: readFieldAsNumber(record, fieldIndex.groupOrder) ?? 0,
-        groupLabel: readFieldAsString(record, fieldIndex.groupLabel),
-        insertIndex: readFieldAsNumber(record, fieldIndex.insertIndex),
-        overflow: readFieldAsString(record, fieldIndex.overflow),
-        widthPx: readFieldAsNumber(record, fieldIndex.widthPx),
+        groupOrder: probeNumber(record, cand.groupOrder) ?? 0,
+        groupLabel: probeString(record, cand.groupLabel),
+        insertIndex: probeNumber(record, cand.insertIndex),
+        overflow: probeString(record, cand.overflow),
+        widthPx: probeNumber(record, cand.widthPx),
         buttons: [],
       };
       groups.set(groupId, group);
     } else {
       // Group-level fields can be supplied on any row; keep first non-null.
-      group.groupLabel ??= readFieldAsString(record, fieldIndex.groupLabel);
-      group.insertIndex ??= readFieldAsNumber(record, fieldIndex.insertIndex);
-      group.overflow ??= readFieldAsString(record, fieldIndex.overflow);
-      group.widthPx ??= readFieldAsNumber(record, fieldIndex.widthPx);
-      const go = readFieldAsNumber(record, fieldIndex.groupOrder);
+      group.groupLabel ??= probeString(record, cand.groupLabel);
+      group.insertIndex ??= probeNumber(record, cand.insertIndex);
+      group.overflow ??= probeString(record, cand.overflow);
+      group.widthPx ??= probeNumber(record, cand.widthPx);
+      const go = probeNumber(record, cand.groupOrder);
       if (go != null) group.groupOrder = go;
     }
     group.buttons.push(button);
@@ -364,24 +455,48 @@ interface ExportRun {
   /** Page the user was on when they hit export, restored once the walk finishes. */
   startPage: number;
   startedAt: number;
+  /**
+   * Consecutive pages in a row that added no new record. A page like this is ambiguous —
+   * it could mean the data is exhausted, or it could mean a transient host hiccup (a
+   * connector throttle or timeout tripped by firing requests back-to-back with no pause)
+   * momentarily returned nothing. It is retried a few times before being trusted as the
+   * real end; a genuine end keeps returning empty across the retries, a transient one
+   * recovers.
+   */
+  emptyStreak: number;
+  /**
+   * True while a retry's delay is pending. Guards against the unrelated settle machinery
+   * (the 2s skeleton safety timer, or `hostFinished`'s quiet-host check) re-entering
+   * `advanceExport` for the same unchanged page before the retry's own request has even
+   * been sent, which would double-count the attempt.
+   */
+  retryPending: boolean;
+  /**
+   * Absolute page number whose settle is currently being evaluated — i.e. the page most
+   * recently requested via `loadExactPage`, whether that request is still pending or has
+   * just landed. A retry re-fires this exact number (the page that came back empty); a
+   * successful advance computes `lastRequestedPage + 1`, fires that, and only THEN moves
+   * this forward — never eagerly, since eagerly advancing it before knowing whether the
+   * in-flight request would succeed was what caused an empty page's retry to silently
+   * target the WRONG page number in an earlier version of this logic.
+   */
+  lastRequestedPage: number;
 }
 
-// Stops a runaway walk if the host keeps yielding pages.
-const EXPORT_MAX_PAGES = 500;
-const EXPORT_MAX_ROWS = 100000;
 
 interface ColumnConfigRules {
   /** Column key to target position, driving the rendered order. */
   order: Map<string, number>;
-  /** Columns to render, in index order. Only meaningful when hasVisibleField is true. */
+  /**
+   * Every logical name the config lists, whatever its visible flag. When any of these match
+   * a real data column the config governs visibility — it becomes the allow-list — so a
+   * listed column shows and an unlisted one is hidden.
+   */
+  listed: string[];
+  /** Listed columns that should render, in index order (i.e. not marked visible=false). */
   visibleOrder: string[];
   /** Columns to export, in index order. */
   exportOrder: string[];
-  /**
-   * Whether the config carries a `visible` field. Both flags are optional, and it is their
-   * presence that arms the filter: with no such column every listed column is kept, which
-   * preserves the sparse ordering behaviour for configs written before the flags existed.
-   */
   hasVisibleField: boolean;
   hasExportableField: boolean;
 }
@@ -389,6 +504,7 @@ interface ColumnConfigRules {
 function parseColumnConfig(dataset: DataSet): ColumnConfigRules {
   const rules: ColumnConfigRules = {
     order: new Map<string, number>(),
+    listed: [],
     visibleOrder: [],
     exportOrder: [],
     hasVisibleField: false,
@@ -400,6 +516,7 @@ function parseColumnConfig(dataset: DataSet): ColumnConfigRules {
   rules.hasVisibleField = fieldIndex.visible != null;
   rules.hasExportableField = fieldIndex.exportable != null;
 
+  const listed: { logical: string; index: number }[] = [];
   const visible: { logical: string; index: number }[] = [];
   const exportable: { logical: string; index: number }[] = [];
 
@@ -414,7 +531,16 @@ function parseColumnConfig(dataset: DataSet): ColumnConfigRules {
     // Rows with no index still count; they simply sort after the positioned ones.
     const sortAt = index ?? Number.MAX_SAFE_INTEGER;
 
-    const isVisible = !rules.hasVisibleField || readFieldAsBoolean(record, fieldIndex.visible);
+    listed.push({ logical, index: sortAt });
+
+    // A column shows only when it is listed AND its `visible` flag is truthy. `visible` is
+    // mandatory: a listed row without visible=true stays hidden, which is how a column is
+    // exported without being displayed. The one concession is a config that carries no
+    // `visible` field at all — there the maker is not using visibility, so listing alone
+    // shows the column rather than blanking the table.
+    const isVisible = rules.hasVisibleField
+      ? readFieldAsBoolean(record, fieldIndex.visible)
+      : true;
     if (isVisible) visible.push({ logical, index: sortAt });
 
     // `exportable` overrides visibility for the workbook; without it, export mirrors what
@@ -425,19 +551,30 @@ function parseColumnConfig(dataset: DataSet): ColumnConfigRules {
     if (isExportable) exportable.push({ logical, index: sortAt });
   }
 
+  listed.sort((a, b) => a.index - b.index);
   visible.sort((a, b) => a.index - b.index);
   exportable.sort((a, b) => a.index - b.index);
+  rules.listed = listed.map((e) => e.logical);
   rules.visibleOrder = visible.map((e) => e.logical);
   rules.exportOrder = exportable.map((e) => e.logical);
   return rules;
 }
 
 /**
- * Drops data columns the config marks as not visible. Action columns are configured through
- * actionConfig, not here, so they are never filtered out by a columnConfig omission.
+ * Restricts the table to the data columns the config lists. columnConfig acts as an
+ * allow-list: whenever any listed name matches a real data column, only listed columns show
+ * (minus any marked visible=false), and unlisted ones are hidden.
+ *
+ * The match check is the safety valve. If the config is empty, or every listed name is a
+ * typo that matches nothing, the config is treated as not governing visibility and all
+ * columns render — so a misconfigured list never blanks the whole table. Action columns come
+ * from actionConfig and always pass.
  */
 function applyColumnVisibility(columns: TableColumn[], rules: ColumnConfigRules): TableColumn[] {
-  if (!rules.hasVisibleField) return columns;
+  const listed = new Set(rules.listed);
+  const governs = columns.some((c) => c.type === "data" && listed.has(c.key));
+  if (!governs) return columns;
+
   const allowed = new Set(rules.visibleOrder);
   return columns.filter((c) => c.type !== "data" || allowed.has(c.key));
 }
@@ -540,10 +677,16 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   // Page the in-flight request is trying to reach; applied only once records confirm it.
   private pendingPageTarget: number | null = null;
   private firstLoadGraceTimer: number | null = null;
+  private exportPageTimer: number | null = null;
   private firstLoadWaits = 0;
   // Running count of requests handed to the host, reported by the diagnostics log.
   private datasetRequestCount = 0;
   private requestIssuedAt = 0;
+  // Unique record ids pulled into memory for the current query. Cleared whenever a fresh
+  // query is issued (search, refresh, sort, page size, export) so it tracks progress against
+  // what is on screen now, not a stale prior query. During an export this climbs with every
+  // page drained, giving a live in-progress count in the footer.
+  private loadedRecordIds = new Set<string>();
   // Parsed form of the tableStyles JSON, recomputed only when the raw text changes.
   private tableStylesRaw: string | null = null;
   private tableStylesParsed: SectionStyles = {};
@@ -561,6 +704,7 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   private cachedActionKey = "";
   private cachedOrderRules: ColumnConfigRules = {
     order: new Map<string, number>(),
+    listed: [],
     visibleOrder: [],
     exportOrder: [],
     hasVisibleField: false,
@@ -569,6 +713,9 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   private cachedOrderKey = "";
   // The column set the stable handlers below close over.
   private currentColumns: TableColumn[] = [];
+  // Every data column before visibility filtering; the export reads this so a column hidden
+  // from the table but flagged exportable still reaches the workbook.
+  private allDataColumns: TableColumn[] = [];
 
   // In-flight export. Null whenever no export is running.
   private exportRun: ExportRun | null = null;
@@ -662,12 +809,16 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     // sorting a column the page is already ordered by — so `recordsMoved` stays false. If
     // the host also never surfaced its loading flag, nothing below would settle the load
     // and the skeleton would sit there until the safety timer fired. A host that has been
-    // quiet for a beat after the request went out is finished.
+    // quiet for a beat after the request went out is finished. This overrides `loading`
+    // outright rather than only supplementing it: on some hosts (observed on plain refresh)
+    // `loading` never flips back to false at all, which previously meant hostFinished could
+    // never become true through this branch and the skeleton sat until the 2s hard safety
+    // timer forced it down. A host that has gone quiet is done, whatever its flag says.
     const quietSinceRequest =
       this.requestIssuedAt > 0 && Date.now() - this.requestIssuedAt > SETTLE_IDLE_MS;
     const hostFinished =
-      !itemsDs.loading &&
-      (this.pendingSkeletonAction === null || this.loadStarted || quietSinceRequest);
+      quietSinceRequest ||
+      (!itemsDs.loading && (this.pendingSkeletonAction === null || this.loadStarted));
     if (recordsMoved || hostFinished) {
       this.settleLoad(itemsDs);
     }
@@ -676,7 +827,11 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     // chance to change.
 
     const orderRules = this.getOrderRules(columnConfigDs);
-    const dataColumns = applyColumnVisibility(this.buildDataColumns(itemsDs), orderRules);
+    // The full data column set is kept for export, which may include a column marked
+    // visible=false — hidden from the table but still written to the workbook.
+    const allDataColumns = this.buildDataColumns(itemsDs);
+    this.allDataColumns = allDataColumns;
+    const dataColumns = applyColumnVisibility(allDataColumns, orderRules);
     const merged = this.buildColumns(dataColumns, actionDs);
     const initialColumnOrder = applyColumnOrder(merged, orderRules.order);
     // Read by the stable handlers, which must not close over a per-render array.
@@ -753,6 +908,45 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   }
 
   /**
+   * Dumps what the first action record actually returns for each of its columns, through
+   * both getValue and getFormattedValue. This is the ground truth for "the buttons are not
+   * styled": it shows whether the fields reached the control and which accessor carries the
+   * value, rather than leaving it to be inferred from the rendered result.
+   */
+  private logActionData(dataset: DataSet): void {
+    if (this.context.parameters.enableDiagnostics.raw !== true) return;
+    const recordId = dataset.sortedRecordIds?.[0];
+    const record = recordId ? dataset.records[recordId] : undefined;
+    if (!record) {
+      this.logDiagnostic("actionConfig: no records reached the control", {
+        columns: (dataset.columns ?? []).map((c) => c.name),
+      });
+      return;
+    }
+    const sample: Record<string, { getValue: unknown; getFormattedValue: unknown }> = {};
+    for (const col of dataset.columns ?? []) {
+      let value: unknown;
+      let formatted: unknown;
+      try {
+        value = record.getValue(col.name);
+      } catch {
+        value = "<threw>";
+      }
+      try {
+        formatted = record.getFormattedValue?.(col.name);
+      } catch {
+        formatted = "<threw>";
+      }
+      sample[col.name] = { getValue: value, getFormattedValue: formatted };
+    }
+    this.logDiagnostic("actionConfig: first record values", {
+      columns: (dataset.columns ?? []).map((c) => c.name),
+      firstRecord: sample,
+      parsedFirstButton: this.cachedActionGroups[0]?.buttons[0],
+    });
+  }
+
+  /**
    * Merges action columns into the data columns, reusing the previous array when nothing
    * that affects it has changed. Identity matters here: the React component keys its column
    * model, ordering and cell renderers off this array.
@@ -763,6 +957,7 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       this.cachedActionKey = actionKey;
       this.cachedActionGroups = parseActionConfig(actionDs);
       this.logConfigMapping("actionConfig", actionDs, ACTION_FIELD_ALIASES);
+      this.logActionData(actionDs);
     }
 
     const key = `${dataColumns.map((c) => `${c.key}|${c.label}`).join(",")}::${actionKey}`;
@@ -780,6 +975,12 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       this.cachedOrderKey = key;
       this.cachedOrderRules = parseColumnConfig(columnConfigDs);
       this.logConfigMapping("columnConfig", columnConfigDs, ORDER_FIELD_ALIASES);
+      this.logDiagnostic("columnConfig: parsed rules", {
+        listed: this.cachedOrderRules.listed,
+        visible: this.cachedOrderRules.visibleOrder,
+        export: this.cachedOrderRules.exportOrder,
+        hasVisibleField: this.cachedOrderRules.hasVisibleField,
+      });
     }
     return this.cachedOrderRules;
   }
@@ -797,13 +998,43 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     if (this.context.parameters.enableDiagnostics.raw !== true) return;
     const index = buildAliasIndex(dataset, aliases);
     const unresolved = Object.keys(aliases).filter((k) => !index[k]);
+    const availableColumns = (dataset.columns ?? []).map((c) =>
+      c.displayName && c.displayName !== c.name ? `${c.name} (${c.displayName})` : c.name,
+    );
     this.logDiagnostic(`${label}: field mapping`, {
-      availableColumns: (dataset.columns ?? []).map((c) =>
-        c.displayName && c.displayName !== c.name ? `${c.name} (${c.displayName})` : c.name,
-      ),
+      availableColumns,
       resolved: index,
       unresolved,
     });
+
+    // The commonest cause of a config half-working is the maker not adding its fields to the
+    // dataset's Fields list in the studio — canvas only forwards fields that are mapped. A
+    // field the maker clearly intended (there are rows, but the column never arrived) is
+    // called out here so it does not have to be inferred from blank labels or default colours.
+    const key = label === "columnConfig" ? "logicalName" : "key";
+    // Fields worth warning about when absent, once the config is otherwise in use.
+    const expected =
+      label === "columnConfig"
+        ? ["logicalName", "index", "visible", "exportable"]
+        : ["key", "label", "icon", "variant", "color", "size", "tooltip", "actionOrder"];
+    const missing = expected.filter((f) => !index[f]);
+
+    if (availableColumns.length === 0 || !index[key]) {
+      this.logDiagnostic(`${label}: NOT USABLE`, {
+        reason:
+          availableColumns.length === 0
+            ? `No fields reached the control. Add this config's fields to the dataset's Fields list in the studio.`
+            : `${key} did not resolve, so the config cannot be read. Add a ${key} column to this dataset's Fields in the studio.`,
+        expected,
+        availableColumns,
+      });
+    } else if (missing.length > 0) {
+      this.logDiagnostic(`${label}: fields not mapped`, {
+        missing,
+        hint: "These fields are not reaching the control. Add them to the dataset's Fields list in the studio if you are setting them.",
+        availableColumns,
+      });
+    }
   }
 
   /**
@@ -859,12 +1090,16 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
 
     this.cachedRowsKey = cacheKey;
     this.cachedRows = rows;
-    this.logDiagnostic("projected rows", {
-      rows: rows.length,
-      columns: dataColumns.length,
-      cellReads: rows.length * dataColumns.length * 2,
-      durationMs: Date.now() - startedAt,
-    });
+    // Skipped during an export: this reprojects once per page walked, and the projected
+    // rows are not what the export writes anyway (that reads the dataset directly).
+    if (!this.exportRun) {
+      this.logDiagnostic("projected rows", {
+        rows: rows.length,
+        columns: dataColumns.length,
+        cellReads: rows.length * dataColumns.length * 2,
+        durationMs: Date.now() - startedAt,
+      });
+    }
     return rows;
   }
 
@@ -916,23 +1151,35 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       this.markFirstLoadComplete();
     }
 
-    this.logDiagnostic(`settled: ${completedAction ?? "initial"}`, {
-      apiCallCount: this.datasetRequestCount,
-      // Wall time from issuing the request to the skeleton coming down. Compare against the
-      // network timing: a large gap is client-side work, not the fetch.
-      elapsedMs: this.requestIssuedAt ? Date.now() - this.requestIssuedAt : null,
-      page: this.currentPage,
-      recordsReturned: dataset.sortedRecordIds.length,
-      pageSize: dataset.paging?.pageSize,
-      hostHasNextPage: dataset.paging?.hasNextPage,
-      totalResultCount: dataset.paging?.totalResultCount,
-    });
+    // Skipped during an export: it fires once per page, and the export's own progress/
+    // complete logs already cover what this would say.
+    if (!this.exportRun) {
+      this.logDiagnostic(`settled: ${completedAction ?? "initial"}`, {
+        apiCallCount: this.datasetRequestCount,
+        // Wall time from issuing the request to the skeleton coming down. Compare against
+        // the network timing: a large gap is client-side work, not the fetch.
+        elapsedMs: this.requestIssuedAt ? Date.now() - this.requestIssuedAt : null,
+        page: this.currentPage,
+        recordsReturned: dataset.sortedRecordIds.length,
+        pageSize: dataset.paging?.pageSize,
+        hostHasNextPage: dataset.paging?.hasNextPage,
+        totalResultCount: dataset.paging?.totalResultCount,
+      });
+    }
 
-    this.evaluatePagingBoundary(dataset, completedAction);
+    for (const rid of dataset.sortedRecordIds) {
+      const record = dataset.records[rid];
+      this.loadedRecordIds.add(record?.getRecordId() || rid);
+    }
 
-    // An export drives its own page walk off the back of each settled load. This runs
-    // after the boundary check so canGoNext reflects the page that just arrived.
-    if (this.exportRun) this.advanceExport(dataset);
+    if (this.exportRun) {
+      // An export drives its own page walk. The interactive boundary logic is skipped while
+      // it runs: its reachedEnd latch and empty-page recovery (a stray loadPreviousPage) are
+      // meant for single-step paging and would fight the walk, cutting it short.
+      this.advanceExport(dataset);
+    } else {
+      this.evaluatePagingBoundary(dataset, completedAction);
+    }
   }
 
   /**
@@ -958,7 +1205,9 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
    * any configuration exists. Action columns never export — they hold buttons, not data.
    */
   private resolveExportColumns(): XlsxColumn[] {
-    const dataColumns = this.currentColumns.filter((c) => c.type === "data");
+    // Draw from the unfiltered set: exportOrder may name a column that is hidden from the
+    // table (visible=false, exportable=true), which would not be in the rendered columns.
+    const dataColumns = this.allDataColumns;
     const byKey = new Map(dataColumns.map((c) => [c.key, c]));
     const configured = this.cachedOrderRules.exportOrder;
 
@@ -987,6 +1236,11 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       pagesVisited: 0,
       startPage: this.currentPage,
       startedAt: Date.now(),
+      emptyStreak: 0,
+      retryPending: false,
+      // Page 1 is what the reset+refresh below is requesting; its settle is the first thing
+      // advanceExport will evaluate.
+      lastRequestedPage: 1,
     };
 
     this.logDiagnostic("export: started", {
@@ -997,9 +1251,43 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     // Walk from the top so the workbook holds the whole set in query order.
     this.beginSkeletonAction("refresh");
     this.currentPage = 1;
+    this.loadedRecordIds.clear();
     ds.paging?.reset();
-    this.countRequest("request: export → reset + refresh");
+    this.countRequest("request: export → reset + refresh", {}, true);
     ds.refresh();
+  }
+
+  /**
+   * Schedules one export page request after a pause, for both a normal advance and a retry.
+   * Routing every request through here keeps the walk from firing back-to-back with no gap,
+   * which is what tripped the host throttle. `retryPending` is held for the whole delay so
+   * the settle machinery (skeleton safety timer, quiet-host check) cannot re-enter
+   * `advanceExport` for the same page while the pause is running.
+   */
+  private scheduleExportPage(
+    dataset: DataSet,
+    pageNumber: number,
+    delayMs: number,
+    logLabel: string,
+    logDetail: Record<string, unknown>,
+  ): void {
+    const run = this.exportRun;
+    if (!run) return;
+    run.retryPending = true;
+    if (this.exportPageTimer != null) window.clearTimeout(this.exportPageTimer);
+    this.exportPageTimer = window.setTimeout(() => {
+      this.exportPageTimer = null;
+      // The export may have finished, been cancelled, or moved on while this was pending;
+      // only act if it is still the same run waiting on this exact request.
+      if (this.exportRun !== run) return;
+      run.retryPending = false;
+      this.beginSkeletonAction("next");
+      this.pendingPageTarget = this.currentPage + 1;
+      this.countRequest(logLabel, logDetail, true);
+      // Previous approach, kept for comparison/rollback — see the note above canGoNext:
+      // dataset.paging?.loadNextPage(true);
+      dataset.paging?.loadExactPage(pageNumber);
+    }, delayMs);
   }
 
   /**
@@ -1008,7 +1296,9 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
    */
   private advanceExport(dataset: DataSet): void {
     const run = this.exportRun;
-    if (!run) return;
+    // A retry is already scheduled and waiting on its own delayed request; nothing has
+    // changed on the dataset yet, so there is nothing new to drain.
+    if (!run || run.retryPending) return;
 
     let added = 0;
     for (const rid of dataset.sortedRecordIds) {
@@ -1030,37 +1320,87 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       added++;
     }
     run.pagesVisited++;
+    // A real page arrived — any run of suspicious empty pages is over.
+    if (added > 0) run.emptyStreak = 0;
 
-    const exhausted =
-      added === 0 ||
-      !this.canGoNext(dataset) ||
-      run.pagesVisited >= EXPORT_MAX_PAGES ||
-      run.rows.length >= EXPORT_MAX_ROWS;
+    // The walk runs until the data genuinely ends — no page or row cap. A short page does
+    // NOT end it (see below); the only things that legitimately do are a page that adds no
+    // NEW record, after retries rule out a transient hiccup, or, on Elastic sources only, an
+    // explicit hasNextPage=false.
+    const recordsOnPage = dataset.sortedRecordIds.length;
+    const pageSize = dataset.paging?.pageSize ?? 0;
+    const shortPage = pageSize > 0 && recordsOnPage < pageSize;
+    // Trusted immediately, whatever added says: the host is stating outright that the query
+    // is done.
+    const elasticSaysDone = this.isElasticSource() && dataset.paging?.hasNextPage === false;
 
-    this.logDiagnostic("export: page drained", {
-      page: run.pagesVisited,
-      added,
-      total: run.rows.length,
-      exhausted,
-    });
+    if (run.pagesVisited % EXPORT_PROGRESS_EVERY_PAGES === 0) {
+      this.logDiagnostic("export: progress", { page: run.pagesVisited, rows: run.rows.length });
+    }
 
-    if (!exhausted && dataset.paging) {
-      this.beginSkeletonAction("next");
-      this.pendingPageTarget = this.currentPage + 1;
-      this.countRequest("request: export next page → loadNextPage", { page: run.pagesVisited + 1 });
-      dataset.paging.loadNextPage(true);
+    // A page that adds nothing is ambiguous — it can mean the data is exhausted, or it can
+    // mean a host throttle (observed after ~30k records of rapid requests) returning a stale,
+    // already-seen page while still claiming more exists. It is retried, with a longer pause
+    // than the normal pacing, before being trusted as the real end: a genuine end keeps
+    // returning nothing new across the retries, a throttle recovers once it clears.
+    if (added === 0 && !elasticSaysDone && run.emptyStreak < EXPORT_EMPTY_RETRY_LIMIT) {
+      run.emptyStreak++;
+      this.logDiagnostic("export: no new records, retrying", {
+        page: run.pagesVisited,
+        recordsOnPage,
+        attempt: run.emptyStreak,
+        limit: EXPORT_EMPTY_RETRY_LIMIT,
+      });
+      // Re-fire the SAME page (lastRequestedPage is unchanged): the earlier attempt at this
+      // page is what came back with nothing new, so this asks for it again after a pause.
+      this.scheduleExportPage(
+        dataset,
+        run.lastRequestedPage,
+        EXPORT_EMPTY_RETRY_DELAY_MS,
+        "request: export retry → loadExactPage",
+        { page: run.lastRequestedPage, attempt: run.emptyStreak },
+      );
       return;
     }
 
-    this.finishExport(dataset);
+    const stopReason = elasticSaysDone
+      ? "elastic hasNextPage=false"
+      : added === 0
+        ? `no-new-records after ${EXPORT_EMPTY_RETRY_LIMIT} retries (host repeated a page or getRecordId is not unique)`
+        : null;
+    const exhausted = stopReason != null;
+
+    if (!exhausted && dataset.paging) {
+      // This page succeeded (or is the very first request): move on to the one after it.
+      // lastRequestedPage advances here, so it always names whichever page's settle is next
+      // to be evaluated, and the paced request below asks for exactly that page.
+      const targetPage = run.lastRequestedPage + 1;
+      run.lastRequestedPage = targetPage;
+      this.scheduleExportPage(
+        dataset,
+        targetPage,
+        EXPORT_PAGE_PACING_MS,
+        "request: export next page → loadExactPage",
+        { page: targetPage },
+      );
+      return;
+    }
+
+    this.finishExport(dataset, {
+      reason: stopReason ?? "unknown",
+      recordsOnPage,
+      pageSize,
+      shortPage,
+      hostHasNextPage: dataset.paging?.hasNextPage,
+      emptyRetries: run.emptyStreak,
+    });
   }
 
-  private finishExport(dataset: DataSet): void {
+  private finishExport(dataset: DataSet, stop: Record<string, unknown>): void {
     const run = this.exportRun;
     if (!run) return;
     this.exportRun = null;
 
-    const truncated = run.pagesVisited >= EXPORT_MAX_PAGES || run.rows.length >= EXPORT_MAX_ROWS;
     const name = (this.context.parameters.exportFileName.raw ?? "").trim() || "export";
     const fileName = name.toLowerCase().endsWith(".xlsx") ? name : `${name}.xlsx`;
 
@@ -1070,8 +1410,9 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
         rows: run.rows.length,
         columns: run.columns.length,
         pages: run.pagesVisited,
-        truncated,
+        requests: this.datasetRequestCount,
         elapsedMs: Date.now() - run.startedAt,
+        stoppedBecause: stop,
       });
     } catch (err) {
       this.logDiagnostic("export: failed", { error: String(err) });
@@ -1082,8 +1423,9 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     this.beginSkeletonAction("refresh");
     this.currentPage = 1;
     this.reachedEnd = false;
+    this.loadedRecordIds.clear();
     dataset.paging?.reset();
-    this.countRequest("request: export finished → reset + refresh");
+    this.countRequest("request: export finished → reset + refresh", {}, true);
     dataset.refresh();
   }
 
@@ -1136,12 +1478,16 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   }
 
   /**
-   * Counts a request handed to the host and reports it. Every dataset call goes through
-   * here so the diagnostics log is a true count of round trips.
+   * Counts a request handed to the host. Every dataset call goes through here so
+   * `datasetRequestCount` is a true count of round trips, reported in the few summary logs
+   * that use it. `silent` skips the individual print for a mechanical reset+refresh: it
+   * carries no information beyond "a reset happened", and printing one per action (plus one
+   * per export page) was most of the console noise on a large export.
    */
-  private countRequest(event: string, detail: Record<string, unknown> = {}): void {
+  private countRequest(event: string, detail: Record<string, unknown> = {}, silent = false): void {
     this.datasetRequestCount += 1;
     this.requestIssuedAt = Date.now();
+    if (silent) return;
     this.logDiagnostic(event, { apiCallCount: this.datasetRequestCount, ...detail });
   }
 
@@ -1153,6 +1499,25 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   private isElasticSource(): boolean {
     return this.context.parameters.dataSourceType.raw === "Elastic";
   }
+
+  /**
+   * `loadExactPage` experiment: every paging call site in this file now requests an
+   * absolute page number via `dataset.paging.loadExactPage(n)` instead of asking the host
+   * to advance its own internal cursor via `loadNextPage`/`loadPreviousPage(true)`. Prompted
+   * by Microsoft's own reference control (powercat-code-components/DetailsList), which uses
+   * loadExactPage exclusively and never calls loadNextPage/loadPreviousPage at all — a rapid,
+   * unpaused burst of loadNextPage calls (exactly what the export walk does) is a plausible
+   * way for a host's internal "current page" cursor to lose track under load, which would
+   * show up as sporadic empty pages at inconsistent points, matching what was observed here.
+   * loadExactPage doesn't depend on any such cursor, so it should not be susceptible to that
+   * particular failure mode, whatever else may or may not be causing it.
+   *
+   * The previous loadNextPage/loadPreviousPage calls are left in place, commented out
+   * immediately next to their loadExactPage replacement, so this can be compared or rolled
+   * back without reconstructing it. The last-page detection logic itself (short pages don't
+   * end an export, hasNextPage is only trusted on Elastic, empty pages get retried) is
+   * unchanged — only which API call requests the page has changed.
+   */
 
   /**
    * Decides whether a further page can exist. `hasNextPage` is only meaningful on
@@ -1207,8 +1572,14 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
           this.recoveringPage = true;
           this.pendingSkeletonAction = "previous";
           this.pendingPageTarget = null;
-          this.countRequest("request: recover empty page → loadPreviousPage");
-          dataset.paging.loadPreviousPage(true);
+          this.countRequest("request: recover empty page → loadExactPage", {
+            page: this.currentPage,
+          });
+          // Previous approach, kept for comparison/rollback:
+          // dataset.paging.loadPreviousPage(true);
+          // currentPage was never advanced for the failed request, so it still names the
+          // last known-good page — reload that one rather than stepping further back.
+          dataset.paging.loadExactPage(this.currentPage);
         }
         // Keep the recorded signature: an empty or repeated page is not the new state.
         return;
@@ -1248,7 +1619,13 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       pageSize: dataset.paging.pageSize,
       totalCount,
       totalCountKnown,
+      // Current page's record count — what the footer calls "Showing".
       loadedCount: dataset.sortedRecordIds.length,
+      // Unique records pulled into memory for the whole current query so far — what the
+      // footer calls "Loaded". During an export this climbs page by page as a live progress
+      // indicator; on plain browsing it is close to loadedCount, since loadNextPage(true)
+      // keeps only the current page in the dataset.
+      loadedInMemoryCount: this.loadedRecordIds.size,
       hasNext: this.canGoNext(dataset),
       hasPrevious: this.canGoPrevious(dataset),
     };
@@ -1270,9 +1647,10 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     ds.paging.setPageSize(size);
     // A new page size invalidates the current cursor — go back to page 1.
     this.currentPage = 1;
+    this.loadedRecordIds.clear();
     ds.paging.reset();
     // reset() + refresh() is a single round trip: reset only restages the query.
-    this.countRequest("request: pageSize → reset + refresh", { pageSize: size });
+    this.countRequest("request: pageSize → reset + refresh", { pageSize: size }, true);
     ds.refresh();
   }
 
@@ -1282,15 +1660,15 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     this.beginSkeletonAction("next");
     // The cursor advances in evaluatePagingBoundary, once the records confirm it.
     this.pendingPageTarget = this.currentPage + 1;
-    this.countRequest("request: next → loadNextPage", {
+    this.countRequest("request: next → loadExactPage", {
       fromPage: this.currentPage,
       toPage: this.pendingPageTarget,
       pageSize: ds.paging.pageSize,
       recordsOnScreen: ds.sortedRecordIds.length,
     });
-    // loadOnlyNewPage = true: without it the host returns the whole accumulated
-    // page range, so each page grows the payload instead of replacing it.
-    ds.paging.loadNextPage(true);
+    // Previous approach, kept for comparison/rollback — see the note above canGoNext:
+    // ds.paging.loadNextPage(true);
+    ds.paging.loadExactPage(this.pendingPageTarget);
   }
 
   private previousPage(): void {
@@ -1298,20 +1676,23 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     if (!ds.paging || ds.loading || !this.canGoPrevious(ds)) return;
     this.beginSkeletonAction("previous");
     this.pendingPageTarget = Math.max(1, this.currentPage - 1);
-    this.countRequest("request: previous → loadPreviousPage", {
+    this.countRequest("request: previous → loadExactPage", {
       fromPage: this.currentPage,
       toPage: this.pendingPageTarget,
       pageSize: ds.paging.pageSize,
     });
-    ds.paging.loadPreviousPage(true);
+    // Previous approach, kept for comparison/rollback:
+    // ds.paging.loadPreviousPage(true);
+    ds.paging.loadExactPage(this.pendingPageTarget);
   }
 
   private refresh(): void {
     const ds = this.context.parameters.items;
     this.beginSkeletonAction("refresh");
     this.currentPage = 1;
+    this.loadedRecordIds.clear();
     ds.paging?.reset();
-    this.countRequest("request: refresh → reset + refresh");
+    this.countRequest("request: refresh → reset + refresh", {}, true);
     ds.refresh();
   }
 
@@ -1340,6 +1721,7 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     this.searchValue = trimmed;
     this.beginSkeletonAction("search");
     this.currentPage = 1;
+    this.loadedRecordIds.clear();
 
     const filtering = (ds as unknown as {
       filtering?: { setFilter: (f: FilterExpression | null) => void; clearFilter: () => void };
@@ -1473,10 +1855,13 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
 
     this.beginSkeletonAction("refresh");
     this.currentPage = 1;
+    this.loadedRecordIds.clear();
     if (ds.paging) (ds.paging as unknown as { reset?: () => void }).reset?.();
-    this.countRequest("request: sort → reset + refresh", {
-      sorts: sorting.map((s) => `${s.name} ${s.sortDirection === 1 ? "desc" : "asc"}`),
-    });
+    this.countRequest(
+      "request: sort → reset + refresh",
+      { sorts: sorting.map((s) => `${s.name} ${s.sortDirection === 1 ? "desc" : "asc"}`) },
+      true,
+    );
     ds.refresh();
   }
 
@@ -1537,6 +1922,10 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     if (this.firstLoadGraceTimer != null) {
       window.clearTimeout(this.firstLoadGraceTimer);
       this.firstLoadGraceTimer = null;
+    }
+    if (this.exportPageTimer != null) {
+      window.clearTimeout(this.exportPageTimer);
+      this.exportPageTimer = null;
     }
   }
 }
