@@ -1,0 +1,6 @@
+logicalName,index,visible,exportable
+cr8fd_firstname,0,true,true
+cr8fd_lastname,1,true,true
+cr8fd_email,2,true,true
+cr8fd_city,3,true,false
+cr8fd_company,4,false,true

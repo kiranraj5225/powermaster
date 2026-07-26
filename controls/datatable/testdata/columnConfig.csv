@@ -1,0 +1,11 @@
+logicalName,index,visible,exportable,displayName,entityAlias
+cr8fd_firstname,0,TRUE,TRUE,First Name,
+cr8fd_lastname,1,TRUE,TRUE,Last Name,
+cr8fd_email,2,TRUE,TRUE,Email,
+cr8fd_city,3,TRUE,TRUE,City,
+createdby,4,TRUE,TRUE,Created By,
+modifiedby,5,TRUE,TRUE,Modified By,
+ownerid,6,TRUE,TRUE,Owner,
+cr8fd_to,7,TRUE,TRUE,Recipients,
+createdon,8,TRUE,TRUE,Created On,
+cr8fd_index,9,FALSE,TRUE,Index,

@@ -4,5 +4,6 @@
         "moduleResolution": "bundler",
         "typeRoots": ["node_modules/@types"],
         "types": ["powerapps-component-framework", "react", "react-dom"]
-    }
+    },
+    "exclude": ["**/__tests__/**", "**/*.test.ts", "test/**", "node_modules"]
 }

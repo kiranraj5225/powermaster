@@ -1,8 +1,23 @@
 # powermaster
 
 Dataverse solution packaging the **datatable** PCF control — a React-based, dataset-backed
-table with server-driven paging, sorting and search, configurable action-button columns,
-column visibility and ordering, row selection, drag-and-drop reordering, and Excel export.
+table with server-driven paging, sorting, search and filtering, configurable action-button
+columns, per-column widths and visibility, row selection, drag-and-drop reordering, theming,
+and Excel export.
+
+## Features at a glance
+
+| Area | What you get |
+| --- | --- |
+| **Data** | Server-driven paging, multi-column sort, type-aware search, a rule-builder filter. Lookup columns display, sort, filter and search by the related record's name. |
+| **Columns** | `columnConfig` drives order, labels, visibility, export, fixed/min widths and resizability. Drag to reorder, drag to resize, `onColumnExpand` reports the result. |
+| **Actions** | `actionConfig` builds button columns — any Radix icon, six variants, theme-aware colours, icon-only buttons, click-once with a spinner, `visibleWhen`/`enabledWhen` expressions. |
+| **Appearance** | Four density presets, accent/primary/secondary colours, per-section typography, toolbar alignment, half-weight gridlines, transparent scrollbars, plus a `tableStyles` JSON escape hatch with a [HeroUI preset](controls/datatable/styles/heroui.json). |
+| **Output** | `SelectedActionRow` gives every column of the clicked row as an object — `Self.SelectedActionRow.field`, no parsing, no row selection side effect. |
+| **Feedback** | Row skeletons and a progress bar on every re-query, with a minimum display time so fast actions still register. |
+
+Full documentation, every property, and copy-paste Power Fx samples are in
+**[controls/datatable/README.md](controls/datatable/README.md)**.
 
 ## Download
 
@@ -10,8 +25,8 @@ Prebuilt packages live in [`dist/`](dist).
 
 | Package | Use it for |
 |---|---|
-| [powermaster_1.0.31-unmanaged.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.31-unmanaged.zip) | Development environments, where you still want to edit the solution. |
-| [powermaster_1.0.31-managed.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.31-managed.zip) | Test, UAT and production, where the solution should be locked. |
+| [powermaster_1.0.126-unmanaged.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.126-unmanaged.zip) | Development environments, where you still want to edit the solution. |
+| [powermaster_1.0.126-managed.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.126-managed.zip) | Test, UAT and production, where the solution should be locked. |
 
 > **Pick one mode per environment and stay with it.** Dataverse refuses to import a package
 > whose mode differs from the solution already installed:
@@ -28,13 +43,10 @@ Prebuilt packages live in [`dist/`](dist).
 
 ```bash
 pac auth create --environment https://<your-org>.crm.dynamics.com/
-pac solution import --path powermaster_1.0.31-unmanaged.zip --publish-changes
+pac solution import --path powermaster_1.0.126-unmanaged.zip --publish-changes
 ```
 
 Then in a canvas app: **Insert** → **Get more components** → **Code** → **datatable**.
-
-Full control documentation, every property, and copy-paste Power Fx samples are in
-[controls/datatable/README.md](controls/datatable/README.md).
 
 ## Repository layout
 
@@ -42,6 +54,11 @@ Full control documentation, every property, and copy-paste Power Fx samples are 
 powermaster/
   .vscode/tasks.json                  # build / deploy tasks
   controls/datatable/                 # the PCF control (React + TanStack + Radix icons)
+    datatable/                        # source: index.ts (adapter) + datatable.tsx (UI)
+    datatable/__tests__/              # jest unit tests (npm test)
+    styles/heroui.json                # ready-made tableStyles presets
+    sample-data/                      # CSVs for the local PCF harness
+  PROGRESS.md                         # changelog, newest first, with rationale
   dist/                               # published solution packages
   scripts/
     deploy.mjs                        # bump → build → import
@@ -64,7 +81,8 @@ powermaster/
 cd controls/datatable
 npm install
 npm run build      # one-shot build
-npm run start      # PCF test harness
+npm test           # unit tests
+npm run start      # PCF test harness — load the CSVs in sample-data/
 ```
 
 ## Build and deploy

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest>
-  <control namespace="powermaster" constructor="datatable" version="0.0.48" display-name-key="datatable (v0.0.48)" description-key="datatable description" control-type="virtual">
+  <control namespace="powermaster" constructor="datatable" version="0.0.129" display-name-key="datatable (v0.0.129)" description-key="datatable description" control-type="virtual">
                                                                                                                                                                                                                                                                                                                                                                                                       <external-service-usage enabled="false">
     </external-service-usage>
 
@@ -9,14 +9,53 @@
     <property name="enableRefreshButton" display-name-key="enableRefreshButton" description-key="Enable the toolbar refresh button" of-type="TwoOptions" usage="input" required="false" />
     <property name="enableColumnResize" display-name-key="enableColumnResize" description-key="Allow the user to resize table columns" of-type="TwoOptions" usage="input" required="false" />
     <property name="entityUniqueIdentifierLogicalColumnName" display-name-key="entityUniqueIdentifierLogicalColumnName" description-key="Logical name of the column that supplies the row unique identifier" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="SearchableLogicalNames" display-name-key="SearchableLogicalNames" description-key="Comma-separated logical names the toolbar search filters on, e.g. cr8fd_firstname,cr8fd_email. Leave empty to search every text column" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="tableDensity" display-name-key="tableDensity" description-key="Row height preset. Compact fits the most rows, Spacious the fewest" of-type="Enum" usage="input" required="false" default-value="Default">
+      <value name="Compact" display-name-key="Compact">Compact</value>
+      <value name="Default" display-name-key="Default">Default</value>
+      <value name="Comfortable" display-name-key="Comfortable">Comfortable</value>
+      <value name="Spacious" display-name-key="Spacious">Spacious</value>
+    </property>
+    <property name="toolbarAlignment" display-name-key="toolbarAlignment" description-key="Where the toolbar controls (search, filter, clear sort, export, refresh) sit: Left, Center or Right" of-type="Enum" usage="input" required="false" default-value="Right">
+      <value name="Left" display-name-key="Left">Left</value>
+      <value name="Center" display-name-key="Center">Center</value>
+      <value name="Right" display-name-key="Right">Right</value>
+    </property>
+    <property name="accentColor" display-name-key="accentColor" description-key="Accent colour for focus rings, sort indicators, selection highlight and the progress bar, as any CSS colour (e.g. #2563eb)" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="primaryColor" display-name-key="primaryColor" description-key="Primary text colour for table content, as any CSS colour" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="secondaryColor" display-name-key="secondaryColor" description-key="Secondary text colour for header, footer and muted text, as any CSS colour" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="fontFamily" display-name-key="fontFamily" description-key="Font family for the whole table, as a CSS font-family value" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="headerFontSize" display-name-key="headerFontSize" description-key="Header font size as a CSS length, e.g. 12px" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="headerFontWeight" display-name-key="headerFontWeight" description-key="Header font weight" of-type="Enum" usage="input" required="false" default-value="SemiBold">
+      <value name="Normal" display-name-key="Normal">Normal</value>
+      <value name="Medium" display-name-key="Medium">Medium</value>
+      <value name="SemiBold" display-name-key="SemiBold">SemiBold</value>
+      <value name="Bold" display-name-key="Bold">Bold</value>
+    </property>
+    <property name="bodyFontSize" display-name-key="bodyFontSize" description-key="Body font size as a CSS length, e.g. 14px" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="bodyFontWeight" display-name-key="bodyFontWeight" description-key="Body font weight" of-type="Enum" usage="input" required="false" default-value="Normal">
+      <value name="Normal" display-name-key="Normal">Normal</value>
+      <value name="Medium" display-name-key="Medium">Medium</value>
+      <value name="SemiBold" display-name-key="SemiBold">SemiBold</value>
+      <value name="Bold" display-name-key="Bold">Bold</value>
+    </property>
+    <property name="footerFontSize" display-name-key="footerFontSize" description-key="Footer font size as a CSS length, e.g. 13px" of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="footerFontWeight" display-name-key="footerFontWeight" description-key="Footer font weight" of-type="Enum" usage="input" required="false" default-value="Normal">
+      <value name="Normal" display-name-key="Normal">Normal</value>
+      <value name="Medium" display-name-key="Medium">Medium</value>
+      <value name="SemiBold" display-name-key="SemiBold">SemiBold</value>
+      <value name="Bold" display-name-key="Bold">Bold</value>
+    </property>
     <property name="SortByDefaultColumnLogicalName" display-name-key="SortByDefaultColumnLogicalName" description-key="Logical name of the column to sort by on load. Leave empty for no default sort" of-type="SingleLine.Text" usage="input" required="false" />
-    <property name="SortByDefaultColumnDirection" display-name-key="SortByDefaultColumnDirection" description-key="Direction of the default sort. Ignored when SortByDefaultColumnLogicalName is empty" of-type="Enum" usage="input" required="false" default-value="ASC">
+    <property name="SortByDefaultColumnDirection" display-name-key="SortByDefaultColumnDirection" description-key="Default sort direction. Set to None to open unsorted: ignores the initial sort from the source or view and hides the sort indicator until the user sorts. ASC/DESC apply only when SortByDefaultColumnLogicalName is set" of-type="Enum" usage="input" required="false" default-value="ASC">
       <value name="ASC" display-name-key="ASC">ASC</value>
       <value name="DESC" display-name-key="DESC">DESC</value>
+      <value name="None" display-name-key="None">None</value>
     </property>
     <property name="progressBarColor" display-name-key="progressBarColor" description-key="Colour of the loading progress bar above the table header, as any CSS colour (e.g. #2563eb)" of-type="SingleLine.Text" usage="input" required="false" />
     <property name="tableStyles" display-name-key="tableStyles" description-key="JSON of CSS overrides per table section, e.g. {&quot;header&quot;:{&quot;background&quot;:&quot;#0f172a&quot;},&quot;body&quot;:{},&quot;footer&quot;:{}}. Merges over the defaults" of-type="Multiple" usage="input" required="false" />
     <property name="enableDiagnostics" display-name-key="enableDiagnostics" description-key="Log every dataset request and its result to the browser console, with a running API call count" of-type="TwoOptions" usage="input" required="false" />
+    <property name="enableFilter" display-name-key="enableFilter" description-key="Show the toolbar Filter button" of-type="TwoOptions" usage="input" required="false" />
     <property name="enableExport" display-name-key="enableExport" description-key="Show the toolbar Excel export button" of-type="TwoOptions" usage="input" required="false" />
     <property name="exportFileName" display-name-key="exportFileName" description-key="File name for the exported workbook, without extension. Defaults to export" of-type="SingleLine.Text" usage="input" required="false" />
     <property name="selectionMode" display-name-key="selectionMode" description-key="Row selection behaviour" of-type="Enum" usage="input" required="false" default-value="None">
@@ -37,6 +76,13 @@
     <property name="ClickedActionPayload" display-name-key="ClickedActionPayload" description-key="JSON payload describing the most recently clicked action" of-type="SingleLine.Text" usage="bound" required="false" />
     <property name="MovedColumnLogicalName" display-name-key="MovedColumnLogicalName" description-key="Logical name of the column that was last moved" of-type="SingleLine.Text" usage="bound" required="false" />
     <property name="MovedColumnIndex" display-name-key="MovedColumnIndex" description-key="Zero-based index of the column that was last moved" of-type="Whole.None" usage="bound" required="false" />
+    <!-- Object is the only non-scalar output type the framework allows, and it is output-only
+         (never bound). It returns a real object, so a field is read directly as
+         Self.SelectedActionRow.cr8fd_firstname — no ParseJSON. -->
+    <property name="SelectedActionRow" display-name-key="SelectedActionRow" description-key="Every column value of the row whose action button was last clicked, as an object. Read a field directly, e.g. Self.SelectedActionRow.cr8fd_firstname. Set without changing row selection" of-type="Object" usage="output" required="false" />
+    <property name="SelectedActionRowJson" display-name-key="SelectedActionRowJson" description-key="The same row as a JSON string, for hosts or formulas that prefer ParseJSON" of-type="Multiple" usage="bound" required="false" />
+    <property name="ExpandedColumnLogicalName" display-name-key="ExpandedColumnLogicalName" description-key="Logical name of the column whose width was last changed by the user" of-type="SingleLine.Text" usage="bound" required="false" />
+    <property name="ExpandedColumnWidth" display-name-key="ExpandedColumnWidth" description-key="New width in pixels of the column whose width was last changed" of-type="Whole.None" usage="bound" required="false" />
     <!-- Selection is not declared here. A dataset-bound code component already exposes
          Selected and SelectedItems from the platform, populated by setSelectedRecordIds. -->
 
@@ -53,6 +99,7 @@
     <event name="onRowAction" display-name-key="onRowAction" description-key="Raised when an action button on a row is clicked" />
     <event name="onColumnOrderChange" display-name-key="onColumnOrderChange" description-key="Raised when the column order changes" />
     <event name="onSelectionChange" display-name-key="onSelectionChange" description-key="Raised when the row selection changes" />
+    <event name="onColumnExpand" display-name-key="onColumnExpand" description-key="Raised when the user finishes resizing a column. Read ExpandedColumnLogicalName and ExpandedColumnWidth" />
 
     <resources>
       <code path="index.ts" order="1"/>

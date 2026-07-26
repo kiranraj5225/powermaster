@@ -1,0 +1,4 @@
+groupId,key,label,icon,color,variant,size,actionOrder,tooltip
+rowActions,view,View,EyeOpenIcon,blue,solid,2,1,View customer
+rowActions,edit,Edit,Pencil1Icon,gray,soft,2,2,Edit customer
+rowActions,delete,Delete,TrashIcon,red,outline,2,3,Delete customer

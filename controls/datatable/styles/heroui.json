@@ -1,0 +1,43 @@
+{
+  "root": {
+    "background": "#ffffff",
+    "border": "none",
+    "borderRadius": "14px",
+    "boxShadow": "0px 0px 5px 0px rgba(0,0,0,0.02), 0px 2px 10px 0px rgba(0,0,0,0.06)",
+    "padding": "8px"
+  },
+  "toolbar": {
+    "background": "#ffffff",
+    "borderBottom": "none",
+    "padding": "12px 8px"
+  },
+  "header": {
+    "background": "#f4f4f5",
+    "color": "#71717a",
+    "fontSize": "12px",
+    "fontWeight": 600,
+    "padding": "0 12px",
+    "borderBottom": "none",
+    "borderRight": "none"
+  },
+  "row": {},
+  "body": {
+    "color": "#11181c",
+    "fontSize": "14px",
+    "padding": "12px",
+    "borderBottom": "none",
+    "borderRight": "none"
+  },
+  "footer": {
+    "background": "#ffffff",
+    "borderTop": "none",
+    "color": "#71717a",
+    "fontSize": "13px"
+  },
+  "rowHover": {
+    "background": "#f4f4f5"
+  },
+  "rowSelected": {
+    "background": "#e4e4e7"
+  }
+}

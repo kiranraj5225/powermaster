@@ -1,73 +1,101 @@
 # datatable
 
-A React-based, dataset-backed virtual PCF control. Renders rows from an `items` dataset, with server-driven paging, sorting, and search, configurable action columns from a second dataset, and configurable rendered column order from a third dataset.
+A React-based, dataset-backed virtual PCF control. Rows come from an `items` dataset with
+server-driven paging, sorting, search and filtering; action-button columns come from
+`actionConfig`; and the rendered columns, their order, widths and visibility come from
+`columnConfig`.
 
 ![Datatable Preview](image.png)
 
-## Download
+---
+
+## Contents
+
+1. [Install](#1-install) · [Build from source](#11-build-from-source)
+2. [Quick start](#2-quick-start)
+3. [Datasets](#3-datasets)
+4. [Property reference](#4-property-reference)
+5. [Appearance](#5-appearance) — [density](#51-tabledensity) · [colours](#52-colours) · [typography](#53-typography) · [toolbar placement](#54-toolbar-placement) · [gridlines & scrollbars](#55-gridlines-and-scrollbars)
+6. [tableStyles](#6-tablestyles) — [HeroUI preset](#61-heroui-preset)
+7. [columnConfig](#7-columnconfig) — [widths](#71-column-widths-and-expanding) · [visibility & export](#72-visible-and-exportable)
+8. [actionConfig](#8-actionconfig) — [colours](#81-theme-colours) · [icon-only](#82-icon-only-buttons) · [click-once](#83-one-click-at-a-time) · [placement](#84-placement) · [expressions](#85-visiblewhen--enabledwhen)
+9. [Search](#9-search)
+10. [Sorting](#10-sorting)
+11. [Filtering](#11-filtering)
+12. [Paging](#12-paging)
+13. [Selection](#13-selection)
+14. [Excel export](#14-excel-export)
+15. [Outputs and events](#15-outputs-and-events) — [SelectedActionRow](#151-selectedactionrow) · [column resize](#152-column-resize)
+16. [Lookup columns](#16-lookup-columns)
+17. [Loading feedback](#17-loading-feedback)
+18. [Radix icons](#18-radix-icons)
+19. [Diagnostics](#19-diagnostics)
+20. [Performance notes](#20-performance-notes)
+21. [Troubleshooting](#21-troubleshooting)
+
+---
+
+## 1. Install
 
 Prebuilt packages live in [`dist/`](../../dist).
 
-| Package                                                                                                                        | Use it for                                                           |
-| ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| [powermaster_1.0.31-unmanaged.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.31-unmanaged.zip) | Development environments, where you still want to edit the solution. |
-| [powermaster_1.0.31-managed.zip](https://github.com/kiranraj5225/powermaster/raw/main/dist/powermaster_1.0.31-managed.zip)     | Test, UAT and production, where the solution should be locked.       |
+| Package | Use it for |
+| --- | --- |
+| `powermaster_<version>-unmanaged.zip` | Development environments you still want to edit. |
+| `powermaster_<version>-managed.zip` | Test, UAT and production. |
 
-Pick one and stay with it per environment. Dataverse refuses to import a package whose mode
-differs from the solution already installed — you have to uninstall the existing solution
-before switching a given environment between managed and unmanaged.
+Pick one mode per environment and stay with it — Dataverse refuses to import a package whose
+mode differs from the solution already installed.
 
-### Install
-
-1. **Power Apps** → **Solutions** → **Import solution** → browse to the zip → **Next** →
-   **Import**. Or from the CLI:
+1. **Power Apps** → **Solutions** → **Import solution** → browse to the zip → **Import**, or:
    ```bash
    pac auth create --environment https://<your-org>.crm.dynamics.com/
-   pac solution import --path powermaster_1.0.31-unmanaged.zip --publish-changes
+   pac solution import --path powermaster_1.0.126-unmanaged.zip --publish-changes
    ```
-2. In your canvas app: **Insert** → **Get more components** → **Code** tab → **datatable**.
-3. Bind `items` to your table, then set the properties below. Only `items` is required;
-   everything else has a working default.
+2. In your canvas app: **Insert** → **Get more components** → **Code** → **datatable**.
+3. Bind `items`, then `columnConfig`. Only `items` is required, but **`columnConfig` decides
+   which columns render** — with no rows in it the table shows no data columns.
 
-### Build from source
-
-```bash
-cd controls/datatable && npm install     # once
-node scripts/deploy.mjs --build          # builds both packages into bin/Release
-node scripts/deploy.mjs                  # builds, then imports the managed package
-node scripts/deploy.mjs --unmanaged      # imports the unmanaged package instead
-```
-
-The import goes to whichever environment `pac auth` currently has selected. To pin a
-specific one without editing the script, set `PAC_ENVIRONMENT_URL`:
+### 1.1 Build from source
 
 ```bash
-# PowerShell
-$env:PAC_ENVIRONMENT_URL = "https://<your-org>.crm.dynamics.com/"; node scripts/deploy.mjs
-# bash
-PAC_ENVIRONMENT_URL="https://<your-org>.crm.dynamics.com/" node scripts/deploy.mjs
+cd controls/datatable && npm install   # once
+npm test                               # unit tests
+node ../../scripts/deploy.mjs --build  # build both packages into bin/Release
+node ../../scripts/deploy.mjs          # build, then import the managed package
+node ../../scripts/deploy.mjs --unmanaged
 ```
 
-Each run bumps the control version and the solution build number, so a fresh import is
-always distinguishable from the one before it. The control's display name carries its
-version (`datatable (v0.0.34)`), which is the quickest way to confirm in the maker that an
-import actually landed.
+The import targets whichever environment `pac auth` has selected; set `PAC_ENVIRONMENT_URL`
+to pin one. Every run bumps the control version and stamps it into the display name
+(`datatable (v0.0.129)`), which is the quickest way to confirm in the maker that an import
+actually landed.
 
-## Quick start
+---
 
-Bind `items`, then paste these into two collections and bind them to `columnConfig` and
-`actionConfig`. Replace `cr8fd_` with your own column prefix.
+## 2. Quick start
+
+Bind `items` to your table, then paste these into two collections and bind them to
+`columnConfig` and `actionConfig`. Replace `cr8fd_` with your own publisher prefix.
 
 ```powerapps
-// App.OnStart — which columns to show, in what order, and what to export
+// App.OnStart — which columns show, in what order, how wide, and what exports
 ClearCollect(
     columnConfig_Items,
     Table(
-        { logicalName: "cr8fd_firstname", index: 0, visible: true,  exportable: true  },
-        { logicalName: "cr8fd_lastname",  index: 1, visible: true,  exportable: true  },
-        { logicalName: "cr8fd_email",     index: 2, visible: true,  exportable: true  },
-        { logicalName: "cr8fd_city",      index: 3, visible: true,  exportable: false },
-        { logicalName: "cr8fd_company",   index: 4, visible: false, exportable: true  }
+        // Fixed 90px: rendered at exactly that width, and not resizable.
+        { logicalName: "cr8fd_index",     index: 0, visible: true,  exportable: true,  displayName: "#",          width: 90 },
+        // Resizable, but never narrower than 140px.
+        { logicalName: "cr8fd_firstname", index: 1, visible: true,  exportable: true,  displayName: "First Name", minWidth: 140 },
+        { logicalName: "cr8fd_lastname",  index: 2, visible: true,  exportable: true,  displayName: "Last Name",  minWidth: 140 },
+        // Nothing specified: freely expandable.
+        { logicalName: "cr8fd_email",     index: 3, visible: true,  exportable: true,  displayName: "Email" },
+        // Pinned at its natural width.
+        { logicalName: "cr8fd_city",      index: 4, visible: true,  exportable: false, displayName: "City",       expandable: false },
+        // Exported but not shown.
+        { logicalName: "cr8fd_company",   index: 5, visible: false, exportable: true,  displayName: "Company" },
+        // A lookup — shows the related record's name once Users is an app data source.
+        { logicalName: "createdby",       index: 6, visible: true,  exportable: true,  displayName: "Created By" }
     )
 );
 
@@ -75,400 +103,532 @@ ClearCollect(
 ClearCollect(
     actionConfig_Items,
     Table(
-        {
-            groupId: "rowActions", groupLabel: "Actions", overflow: "end",
-            key: "view", label: "View", icon: "EyeOpenIcon",
-            variant: "ghost", color: "blue", actionOrder: 1, tooltip: "View customer"
-        },
-        {
-            groupId: "rowActions", groupLabel: "Actions", overflow: "end",
-            key: "edit", label: "Edit", icon: "Pencil1Icon",
-            variant: "ghost", color: "gray", actionOrder: 2, tooltip: "Edit customer"
-        },
-        {
-            groupId: "rowActions", groupLabel: "Actions", overflow: "end",
-            key: "delete", label: "Delete", icon: "TrashIcon",
-            variant: "ghost", color: "red", actionOrder: 3, tooltip: "Delete customer",
-            enabledWhen: "cr8fd_balance = 0"
-        }
+        { groupId: "rowActions", groupLabel: "Actions", overflow: "end",
+          key: "view",   label: "View",   icon: "EyeOpenIcon",  variant: "solid", color: "accent",
+          actionOrder: 1, tooltip: "View customer" },
+        { groupId: "rowActions", groupLabel: "Actions", overflow: "end",
+          key: "edit",   label: "Edit",   icon: "Pencil1Icon",  variant: "soft",  color: "primary",
+          actionOrder: 2, tooltip: "Edit customer" },
+        { groupId: "rowActions", groupLabel: "Actions", overflow: "end",
+          key: "delete", label: "Delete", icon: "TrashIcon",    variant: "solid", color: "red",
+          actionOrder: 3, tooltip: "Delete customer", enabledWhen: "cr8fd_balance = 0" }
     )
 )
 ```
 
-Then handle a click, and read the selection:
+Then handle a click and read the selection:
 
 ```powerapps
-// datatable.OnRowAction
+// datatable1.OnRowAction — every column of the clicked row, without selecting it
 Switch(
     Self.ClickedActionKey,
     "view",   Navigate(ViewScreen, ScreenTransition.Cover),
     "edit",   Navigate(EditScreen, ScreenTransition.Cover),
-    "delete", Remove(BankCustomerss, LookUp(BankCustomerss, cr8fd_bankcustomersid = Self.SelectedRecordId))
+    "delete", Remove(BankCustomers,
+                  LookUp(BankCustomers, cr8fd_bankcustomersid = Self.SelectedRecordId))
 );
 
-// Anywhere — Selected and SelectedItems come from the platform, no parsing needed
+// Anywhere — a field of the action-clicked row, read directly
+datatable1.SelectedActionRow.cr8fd_firstname
+
+// Row selection is separate and comes from the platform
 datatable1.Selected.cr8fd_firstname
 ForAll(datatable1.SelectedItems, ThisRecord.cr8fd_email)
 ```
 
-## Datasets
+---
 
-| Dataset        | Purpose                                                                  |
-| -------------- | ------------------------------------------------------------------------ |
-| `items`        | Row data. Drives columns, paging, sorting, and filtering.                |
-| `actionConfig` | One row per action button. Rows with the same `groupId` form one column. |
-| `columnConfig` | One row per pinned column. Sparse rules merge into the rendered order.   |
+## 3. Datasets
 
-Host-injected bookkeeping columns in the `items` dataset (`RowKey`, `ParentKey`) are excluded automatically — only the columns of the bound table are rendered.
+| Dataset | Purpose |
+| --- | --- |
+| `items` | Row data. Drives paging, sorting, search and filtering. |
+| `actionConfig` | One row per action button. Rows sharing a `groupId` form one column. |
+| `columnConfig` | One row per rendered column: order, label, width, visibility, export. |
 
-## Scalar inputs
-
-| Property                                  | Type            | Purpose                                                                                          |
-| ----------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------ |
-| `enableSearch`                            | TwoOptions      | Show the toolbar search box.                                                                     |
-| `enableRefreshButton`                     | TwoOptions      | Show the toolbar refresh button.                                                                 |
-| `enableColumnResize`                      | TwoOptions      | Allow the user to resize columns.                                                                |
-| `entityUniqueIdentifierLogicalColumnName` | SingleLine.Text | Logical column to use as the row unique identifier.                                              |
-| `SortByDefaultColumnLogicalName`          | SingleLine.Text | Logical column to sort by on load. Empty means no imposed sort.                                  |
-| `SortByDefaultColumnDirection`            | Enum            | `ASC` (default) or `DESC`. Ignored when the column above is empty.                               |
-| `progressBarColor`                        | SingleLine.Text | Any CSS colour for the loading bar above the header. Defaults to `#2563eb`.                      |
-| `tableStyles`                             | Multiple        | JSON of CSS overrides per table section. See below.                                              |
-| `selectionMode`                           | Enum            | `None` (default), `Single`, or `Multiple`.                                                       |
-| `enableExport`                            | TwoOptions      | Show the toolbar Excel export button.                                                            |
-| `exportFileName`                          | SingleLine.Text | File name for the workbook, without extension. Defaults to `export`.                             |
-| `enableDiagnostics`                       | TwoOptions      | Log every dataset request and result to the console, with a running API call count.              |
-| `dataSourceType`                          | Enum            | `Standard` (default), `Elastic`, or `Other`. Controls whether the total record count is trusted. |
-
-## tableStyles
-
-One JSON object keyed by table section. Each block is merged **over** the built-in styles,
-so the default look is preserved and an override only names what it changes. Property names
-accept either `camelCase` or `kebab-case`.
-
-| Section       | Applies to                                    |
-| ------------- | --------------------------------------------- |
-| `root`        | The outer card (border, radius, shadow, font) |
-| `toolbar`     | The search/refresh bar                        |
-| `header`      | Every header cell (`th`)                      |
-| `row`         | Every body row (`tr`)                         |
-| `body`        | Every body cell (`td`)                        |
-| `footer`      | The paging bar                                |
-| `rowHover`    | A row under the cursor — default `#f1f5f9`    |
-| `rowSelected` | A selected row — default `#dbeafe`            |
-
-`rowHover` and `rowSelected` are pseudo-states, so they are emitted as real CSS rules rather
-than inline styles. Setting `rowSelected` also pins the selected-row hover colour, so a
-selected row keeps your colour under the cursor instead of a guessed shade.
-
-```powerapps
-"{
-  ""header"": { ""background"": ""#0f172a"", ""color"": ""#f8fafc"", ""font-size"": ""14px"" },
-  ""body"":   { ""padding"": ""14px 12px"" },
-  ""footer"": { ""background"": ""#f8fafc"" }
-}"
-```
-
-### Modern look preset
-
-Softer borders, a light tinted header, roomier rows and a quiet footer:
-
-```powerapps
-"{
-  ""root"": {
-    ""border"": ""1px solid #e2e8f0"",
-    ""borderRadius"": ""12px"",
-    ""boxShadow"": ""0 1px 3px rgba(15,23,42,0.06), 0 8px 24px -12px rgba(15,23,42,0.12)"",
-    ""fontFamily"": ""Inter, Segoe UI, system-ui, sans-serif"",
-    ""color"": ""#0f172a""
-  },
-  ""toolbar"": {
-    ""background"": ""#ffffff"",
-    ""borderBottom"": ""1px solid #f1f5f9"",
-    ""padding"": ""12px 16px""
-  },
-  ""header"": {
-    ""background"": ""#f8fafc"",
-    ""color"": ""#475569"",
-    ""fontSize"": ""11px"",
-    ""fontWeight"": ""600"",
-    ""letterSpacing"": ""0.06em"",
-    ""textTransform"": ""uppercase"",
-    ""padding"": ""12px 16px"",
-    ""borderRight"": ""none"",
-    ""borderBottom"": ""1px solid #e2e8f0""
-  },
-  ""body"": {
-    ""padding"": ""14px 16px"",
-    ""borderBottom"": ""1px solid #f1f5f9"",
-    ""color"": ""#1e293b""
-  },
-  ""rowHover"":    { ""background"": ""#f8fafc"" },
-  ""rowSelected"": { ""background"": ""#eef2ff"", ""color"": ""#3730a3"" },
-  ""footer"": {
-    ""background"": ""#ffffff"",
-    ""borderTop"": ""1px solid #f1f5f9"",
-    ""color"": ""#64748b"",
-    ""padding"": ""12px 16px""
-  }
-}"
-```
-
-Overrides apply to the loading skeleton as well, so the table does not change appearance as
-it settles. Transient state — drag-reorder highlighting and resized column widths — is
-applied after the overrides and always wins, so restyling cannot break either behaviour.
-Malformed JSON is ignored rather than thrown: the table keeps its default look.
-
-## enableDiagnostics
-
-Set to true to trace paging against the host. Every dataset request is counted and logged
-with a running total, followed by what came back:
-
-```
-[datatable] request: next → loadNextPage  { apiCallCount: 3, fromPage: 1, toPage: 2, pageSize: 500, recordsOnScreen: 500 }
-[datatable] settled: next                 { apiCallCount: 3, page: 2, recordsReturned: 500, hostHasNextPage: true, totalResultCount: -1 }
-```
-
-One `request:` line per user action is the expected pattern — more than one per page click
-means the host is re-querying. Leave it off in production.
-
-`settled:` carries `elapsedMs`, the wall time from issuing the request to the skeleton
-coming down. Compare it against the network timing for the same call: a large gap is
-client-side work, not the fetch. `projected rows` reports the cost of turning records into
-rows, and only appears on a cache miss.
-
-A mechanical reset+refresh (`refresh → reset + refresh`, `pageSize → reset + refresh`,
-`sort → reset + refresh`, and both of export's) increments the request count but prints
-nothing — it carries no information beyond "a reset happened", and one per action was most
-of the console noise on a large table.
-
-### Export logging
-
-An export can walk hundreds of pages, so its logging is deliberately sparse:
-
-```
-[datatable] export: started    { columns: ["cr8fd_firstname", "cr8fd_email"], fromPage: 1 }
-[datatable] export: progress   { page: 20, rows: 10000 }
-[datatable] export: progress   { page: 40, rows: 20000 }
-...
-[datatable] export: complete   { rows: 100000, columns: 2, pages: 201, requests: 203, elapsedMs: 41822, stoppedBecause: { reason: "no-new-records (...)", recordsOnPage: 0, pageSize: 500, shortPage: false, hostHasNextPage: undefined } }
-```
-
-`export: progress` prints every 20th page rather than every page. The generic `settled:` and
-`projected rows` logs are suppressed for the duration of an export — they would otherwise
-fire once per page, which is most of the volume on a large export and not information the
-export's own logs don't already carry. `stoppedBecause` on the final line is the one place
-the stop decision is explained, rather than repeating it on every page.
-
-## Performance notes
-
-`updateView` fires for container resizes and output changes as well as for new data, so the
-expensive work is cached rather than repeated:
-
-- **Row projection** is cached on the record ids, column set and a revision counter bumped
-  whenever a load settles. Each cell costs two host calls (`getFormattedValue` +
-  `getValue`), so a 500-row page over 20 columns is ~20,000 calls — worth doing once per
-  result rather than once per render. The per-cell column lookup is a `Map`, not a linear
-  scan; it was previously quadratic in the column count.
-- **Column metadata and config datasets** are cached on their record ids. Parsing
-  `actionConfig` compiles `visibleWhen`/`enabledWhen` through `new Function`, which must not
-  be repeated per render.
-- **Callback props are bound once** on the control instance. Fresh arrow functions per pass
-  would change identity every render and defeat the memoisation in the React component,
-  rebuilding the whole column model each time.
-
-## Outputs and events
-
-| Output                   | Description                                           |
-| ------------------------ | ----------------------------------------------------- |
-| `SelectedRecordId`       | UID of the most recently action-clicked row.          |
-| `ClickedActionKey`       | Key of the most recently clicked action button.       |
-| `ClickedActionLabel`     | Label of the most recently clicked action button.     |
-| `ClickedActionPayload`   | JSON payload describing the most recent action click. |
-| `MovedColumnLogicalName` | Logical name of the most recently reordered column.   |
-| `MovedColumnIndex`       | Zero-based new index of the moved column.             |
-
-| Event                 | Raised when                                 |
-| --------------------- | ------------------------------------------- |
-| `onRowAction`         | An action button on a row is clicked.       |
-| `onColumnOrderChange` | The column order changes via drag-and-drop. |
-| `onSelectionChange`   | The row selection changes.                  |
-
-## actionConfig schema
-
-Each row represents one button. The control accepts several aliases for each canonical field.
-
-Fields are matched against the column's **logical name and its display name**, so a
-Dataverse-backed config table (`cr8fd_actionkey` with display name `actionKey`) resolves on
-the display name. An exact field-name match is claimed first and each column is used at most
-once, so a broad alias cannot steal a column from the field that names it exactly — notably
-`key` accepts `name`, which would otherwise capture a table's primary Name column.
-
-> **Map every field in the studio.** A canvas app only forwards the columns you add to the
+> **Map every field in the studio.** A canvas app only forwards the columns you add to a
 > dataset's **Fields** list, not every field in the collection. Select the control → the
-> `actionConfig` dataset → **Fields** → **Add field**, and add each field you set in the
-> collection — `key`, `label`, `icon`, `variant`, `color`, `size`, `actionOrder`, `tooltip`,
-> `groupId`, `groupLabel`, `overflow`. A classic symptom of a partial mapping is buttons that
-> show their icon (that field was mapped) but have no label and all share the default blue
-> colour (`label` and `color` were not).
+> dataset → **Fields** → **Add field**. A partial mapping is the usual cause of buttons with
+> icons but no labels, or a table with no columns at all. Turn on
+> [`enableDiagnostics`](#19-diagnostics) and check for `columnConfig: NOT USABLE`.
 
-If a field comes out blank at runtime, switch on `enableDiagnostics`: the control logs every
-available config column alongside what each canonical field resolved to (`actionConfig: field
-mapping`), and a `actionConfig: fields not mapped` line naming any expected field that never
-reached the control.
+---
 
-| Canonical field | Accepted aliases (case/space/punct insensitive)                             |
-| --------------- | --------------------------------------------------------------------------- |
-| `groupId`       | `groupId`, `actionGroupId`, `columnId`, `groupKey`                          |
-| `groupOrder`    | `groupOrder`, `columnOrder`                                                 |
-| `groupLabel`    | `groupLabel`, `columnLabel`, `headerLabel`                                  |
-| `insertIndex`   | `insertIndex`, `placement`, `columnIndex`                                   |
-| `overflow`      | `overflow` (use `end` to force placement at the end)                        |
-| `key`           | `key`, `actionKey`, `buttonKey`, `name`                                     |
-| `label`         | `label`, `buttonLabel`, `text`                                              |
-| `icon`          | `icon`, `iconName` — see Radix icons section                                |
-| `variant`       | `solid`, `soft`, `classic`, `surface`, `outline`, `ghost`                   |
-| `size`          | `1` to `4`                                                                  |
-| `radius`        | `none`, `small`, `medium`, `large`, `full`                                  |
-| `color`         | `blue`, `green`/`grass`, `red`/`crimson`, `gray`/`slate`, `amber`, `violet` |
-| `tooltip`       | `tooltip`, `title`                                                          |
-| `visibleWhen`   | Boolean expression evaluated against row values                             |
-| `enabledWhen`   | Boolean expression evaluated against row values                             |
-| `actionOrder`   | Button order inside its group                                               |
-| `widthPx`       | Optional fixed width on the action column                                   |
+## 4. Property reference
 
-### Placement
+### Inputs
 
-- `groupOrder` controls the relative order of action columns.
-- `insertIndex` controls preferred insertion point relative to data columns.
-- `overflow = end` forces placement at the end (after all data columns).
-- `actionOrder` controls button order inside a group.
+| Property | Type | Purpose |
+| --- | --- | --- |
+| `enableSearch` | TwoOptions | Show the toolbar search box. |
+| `SearchableLogicalNames` | Text | Comma-separated logical names search filters on. Empty searches every text column. [§9](#9-search) |
+| `enableRefreshButton` | TwoOptions | Show the toolbar refresh button. |
+| `enableFilter` | TwoOptions | Show the toolbar filter button. [§11](#11-filtering) |
+| `enableExport` | TwoOptions | Show the Excel export button. [§14](#14-excel-export) |
+| `exportFileName` | Text | Workbook name, without extension. Defaults to `export`. |
+| `enableColumnResize` | TwoOptions | Master switch for resizing; `columnConfig` decides it per column. [§7.1](#71-column-widths-and-expanding) |
+| `selectionMode` | Enum | `None` (default), `Single`, `Multiple`. [§13](#13-selection) |
+| `entityUniqueIdentifierLogicalColumnName` | Text | Column supplying the row unique identifier. |
+| `SortByDefaultColumnLogicalName` | Text | Column to sort by on load. Empty imposes nothing. [§10](#10-sorting) |
+| `SortByDefaultColumnDirection` | Enum | `ASC` (default), `DESC`, or `None` to open unsorted. |
+| `dataSourceType` | Enum | `Standard` (default), `Elastic`, `Other`. Controls whether the total count is trusted. |
+| `tableDensity` | Enum | `Compact`, `Default`, `Comfortable`, `Spacious`. [§5.1](#51-tabledensity) |
+| `toolbarAlignment` | Enum | `Left`, `Center`, `Right` (default). [§5.4](#54-toolbar-placement) |
+| `accentColor` | Text | Focus rings, sort indicators, active filter state, progress bar. |
+| `primaryColor` | Text | Body text colour. |
+| `secondaryColor` | Text | Header, footer and muted text. |
+| `fontFamily` | Text | CSS font stack for the whole table. |
+| `headerFontSize` / `bodyFontSize` / `footerFontSize` | Text | CSS length, e.g. `12px`. |
+| `headerFontWeight` / `bodyFontWeight` / `footerFontWeight` | Enum | `Normal`, `Medium`, `SemiBold`, `Bold`. |
+| `progressBarColor` | Text | Overrides `accentColor` for the loading bar only. |
+| `tableStyles` | Multiple | JSON of CSS overrides per section. Wins over every property above. [§6](#6-tablestyles) |
+| `enableDiagnostics` | TwoOptions | Trace every dataset request to the console. [§19](#19-diagnostics) |
 
-### `visibleWhen` / `enabledWhen`
+### Outputs
 
-Both fields accept a JavaScript boolean expression where row column logical names are bound as variables. Examples:
+| Output | Type | Description |
+| --- | --- | --- |
+| `SelectedRecordId` | Text | UID of the most recently action-clicked row. |
+| `ClickedActionKey` | Text | Key of the clicked action button. |
+| `ClickedActionLabel` | Text | Label of the clicked action button. |
+| `ClickedActionPayload` | Text | JSON describing the click. [§15](#15-outputs-and-events) |
+| `SelectedActionRow` | **Object** | Every column of the clicked row — `Self.SelectedActionRow.field`. [§15.1](#151-selectedactionrow) |
+| `SelectedActionRowJson` | Text | The same row as a JSON string, for `ParseJSON`. |
+| `MovedColumnLogicalName` | Text | Logical name of the last reordered column. |
+| `MovedColumnIndex` | Number | Its new zero-based index. |
+| `ExpandedColumnLogicalName` | Text | Logical name of the last resized column. [§15.2](#152-column-resize) |
+| `ExpandedColumnWidth` | Number | Its new width in pixels. |
+
+Plus `Selected` and `SelectedItems`, which the platform provides for any dataset control.
+
+### Events
+
+| Event | Raised when |
+| --- | --- |
+| `onRowAction` | An action button is clicked. |
+| `onColumnOrderChange` | The column order changes via drag-and-drop. |
+| `onSelectionChange` | The row selection changes. |
+| `onColumnExpand` | The user finishes resizing a column (on mouse-up). |
+
+Every event fires **after** the platform has read the outputs it belongs to, so a handler
+always sees the values for the click that triggered it — including the very first click.
+
+---
+
+## 5. Appearance
+
+Every property in this section is a **default that `tableStyles` overrides**, section by
+section. Set the properties for a coherent theme; reach for `tableStyles` for the specifics.
+
+### 5.1 tableDensity
+
+| Value | Header | Rows | Use it for |
+| --- | --- | --- | --- |
+| `Compact` | 38px | 4px padding | Dense grids, most rows on screen. |
+| `Default` | 46px | 11px padding | The standard look. |
+| `Comfortable` | 54px | 16px padding | Easier scanning, touch targets. |
+| `Spacious` | 62px | 22px padding | Few rows, presentation screens. |
+
+The header and footer are always given the **same height** so the table reads as a balanced
+block; the density sets both at once.
+
+### 5.2 Colours
+
+```powerappsfx
+accentColor:    "#7c3aed"   // focus rings, sort arrows, active filter, progress bar
+primaryColor:   "#111827"   // body text
+secondaryColor: "#6b7280"   // header, footer, muted text
+```
+
+`accentColor` also drives the progress bar, so one value themes the control. Set
+`progressBarColor` only when the bar should differ. Any CSS colour format works — tints are
+derived with `color-mix`, not hex arithmetic.
+
+### 5.3 Typography
+
+```powerappsfx
+fontFamily:       "Segoe UI, system-ui, sans-serif"
+headerFontSize:   "12px"
+headerFontWeight: Bold
+bodyFontSize:     "13px"
+bodyFontWeight:   Normal
+footerFontSize:   "12px"
+footerFontWeight: Normal
+```
+
+### 5.4 Toolbar placement
+
+`toolbarAlignment` moves the whole toolbar group — search box **and** the filter, clear-sort,
+export and refresh buttons — as one unit.
+
+| Value | Result |
+| --- | --- |
+| `Left` | Group flush left. |
+| `Center` | Group centred. |
+| `Right` | Group flush right (default). |
+
+### 5.5 Gridlines and scrollbars
+
+Rows are separated by a hairline; columns by a **half-weight** vertical rule (0.5px against
+the row's 1px), enough to guide the eye down a column without turning the grid into a
+spreadsheet. The trailing column has no rule. Remove them entirely with `tableStyles`:
+
+```json
+{ "header": { "borderRight": "none" }, "body": { "borderRight": "none" } }
+```
+
+Scrollbars draw the **thumb only** — the track is transparent on both axes, so a scrollable
+area carries no permanent grey gutter. This applies to the table body, the filter dialog and
+the applied-filters strip.
+
+---
+
+## 6. tableStyles
+
+A JSON object of CSS overrides, merged **over** everything in [§5](#5-appearance). Property
+names are camelCase React CSS; values are plain CSS strings.
+
+| Section | Applies to |
+| --- | --- |
+| `root` | The outer container — border, radius, shadow, padding. |
+| `toolbar` | The search/buttons bar. |
+| `header` | Every `<th>`. |
+| `row` | Every `<tr>`. |
+| `body` | Every `<td>` — cell text, padding, the row hairline. |
+| `footer` | The paging bar. |
+| `rowHover` | `tr:hover` — emitted as a CSS rule, not an inline style. |
+| `rowSelected` | Selected rows — also a CSS rule. |
+
+Include only the keys you want to change:
+
+```powerappsfx
+tableStyles: "{""header"":{""background"":""#0f172a"",""color"":""#e2e8f0""},""rowHover"":{""background"":""#f1f5f9""}}"
+```
+
+### 6.1 HeroUI preset
+
+Two ready-made presets ship in [`styles/`](styles) that restyle the control to match the
+[HeroUI](https://www.heroui.com/docs/components/table) table — soft shadow instead of a
+border, a pill-shaped muted header band, and borderless rows separated by hover alone:
+
+| File | Look |
+| --- | --- |
+| [`styles/heroui.json`](styles/heroui.json) | Light |
+| [`styles/heroui-dark.json`](styles/heroui-dark.json) | Dark |
+
+```json
+{
+  "root": {
+    "background": "#ffffff",
+    "border": "none",
+    "borderRadius": "14px",
+    "boxShadow": "0px 0px 5px 0px rgba(0,0,0,0.02), 0px 2px 10px 0px rgba(0,0,0,0.06)",
+    "padding": "8px"
+  },
+  "header": {
+    "background": "#f4f4f5", "color": "#71717a", "fontSize": "12px", "fontWeight": 600,
+    "padding": "0 12px", "borderBottom": "none", "borderRight": "none"
+  },
+  "body": {
+    "color": "#11181c", "fontSize": "14px", "padding": "12px",
+    "borderBottom": "none", "borderRight": "none"
+  },
+  "footer": { "background": "#ffffff", "borderTop": "none", "color": "#71717a", "fontSize": "13px" },
+  "rowHover": { "background": "#f4f4f5" },
+  "rowSelected": { "background": "#e4e4e7" }
+}
+```
+
+To use it, paste the file's contents into `tableStyles` with the quotes doubled (Power Fx
+escaping). The `borderRight: none` entries are what remove the vertical gridlines, which
+HeroUI does not use.
+
+---
+
+## 7. columnConfig
+
+`columnConfig` is the **sole source of data columns**: each row declares one column, and a
+table with no rows renders none. Always use the Dataverse **logical name** — lowercase, with
+no `.` path.
+
+| Field | Type | Purpose |
+| --- | --- | --- |
+| `logicalName` | Text | **Required.** The column to render, e.g. `cr8fd_firstname`, `createdby`. |
+| `index` | Number | Zero-based position. Rows without one sort after the positioned ones. |
+| `visible` | Boolean | Whether the column renders. [§7.2](#72-visible-and-exportable) |
+| `exportable` | Boolean | Whether the column reaches the workbook. |
+| `displayName` | Text | Header text, overriding the dataset's own label. |
+| `width` | Number | Fixed pixel width. **Also locks the column** — no resize handle. |
+| `minWidth` | Number | Pixel floor for resizing. |
+| `expandable` | Boolean | `false` pins the width. Omitted, a column with no `width` is resizable. |
+| `entityAlias` | Text | Linked-entity alias for `addColumn`. Model-driven only; rarely needed. |
+
+For action columns, use the exact `groupId` as the logical identifier.
+
+### 7.1 Column widths and expanding
+
+| `width` | `minWidth` | `expandable` | Behaviour |
+| --- | --- | --- | --- |
+| — | — | — | **Expandable, no floor** (the default). |
+| — | `120` | — | Expandable, never dragged narrower than 120px. |
+| `90` | — | — | Fixed 90px, no resize handle at all. |
+| — | — | `false` | Pinned at its natural width, no handle. |
+
+A fixed `width` beats `expandable: true` — an explicit width is a decision, not a starting
+point. Resizing also needs `enableColumnResize = true`; that switch turns the feature on,
+`columnConfig` decides it per column.
+
+> **Resizing pins every column.** The first resize switches the table to a fixed layout, so
+> the control measures and pins each column's current width at that moment. Without it, every
+> column that had no explicit width would be handed an equal share of the remaining space and
+> collapse to narrow stubs. After a resize the table scrolls horizontally rather than
+> squeezing columns.
+
+### 7.2 `visible` and `exportable`
+
+Both are optional, and it is the **presence of the field** that arms the behaviour:
+
+- **No `visible` field** — every listed column renders; `columnConfig` only positions them.
+- **`visible` present** — only rows where it is truthy render.
+- **No `exportable` field** — the export mirrors the screen.
+- **`exportable` present** — it overrides visibility for the workbook alone, letting you
+  export a column that is not displayed, or omit one that is.
+
+`true`, `"true"`, `"yes"`, `"y"` and `1` all count as truthy.
+
+---
+
+## 8. actionConfig
+
+Each row is one button. Rows sharing a `groupId` collapse into a single column.
+
+| Field | Accepted aliases / values |
+| --- | --- |
+| `groupId` | `groupId`, `actionGroupId`, `columnId`, `groupKey` |
+| `groupOrder` | `groupOrder`, `columnOrder` |
+| `groupLabel` | `groupLabel`, `columnLabel`, `headerLabel` |
+| `insertIndex` | `insertIndex`, `placement`, `columnIndex` |
+| `overflow` | `overflow` — `end` forces placement after all data columns |
+| `key` | `key`, `actionKey`, `buttonKey`, `name` |
+| `label` | `label`, `buttonLabel`, `text` — omit for an icon-only button |
+| `icon` | `icon`, `iconName` — any Radix icon, [§18](#18-radix-icons) |
+| `variant` | `solid`, `soft`, `classic`, `surface`, `outline`, `ghost` |
+| `size` | `1` to `4` |
+| `radius` | `none`, `small`, `medium`, `large`, `full` |
+| `color` | `blue`, `green`/`grass`, `red`/`crimson`, `gray`/`slate`, `amber`, `violet`, plus `primary`, `secondary`, `accent` |
+| `tooltip` | `tooltip`, `title` |
+| `visibleWhen` / `enabledWhen` | Boolean expression over row values |
+| `actionOrder` | Button order inside its group |
+| `widthPx` | Fixed width on the action column |
+| `iconSize`, `buttonWidth`, `buttonHeight` | Per-button pixel overrides |
+
+### 8.1 Theme colours
+
+`color` also accepts three names that follow the control's own inputs, so buttons restyle
+with the table instead of being hardcoded:
+
+| `color` | Follows |
+| --- | --- |
+| `primary` | `primaryColor` |
+| `secondary` | `secondaryColor` |
+| `accent` | `accentColor` |
+
+Every variant works with them; the soft/outline/surface tints are derived from the base
+colour, so any CSS colour format is accepted. If the matching input is empty the button falls
+back to the default blue.
+
+### 8.2 Icon-only buttons
+
+Leave `label` blank and set `icon`: the button renders **square** rather than as a padded
+pill. Set `tooltip` so it still says what it does.
+
+```powerappsfx
+{ groupId: "rowActions", key: "view",   icon: "EyeOpenIcon", tooltip: "View",   color: "accent",    variant: "ghost", actionOrder: 1 },
+{ groupId: "rowActions", key: "edit",   icon: "Pencil1Icon", tooltip: "Edit",   color: "primary",   variant: "ghost", actionOrder: 2 },
+{ groupId: "rowActions", key: "delete", icon: "TrashIcon",   tooltip: "Delete", color: "secondary", variant: "ghost", actionOrder: 3 }
+```
+
+### 8.3 One click at a time
+
+Clicking an action disables **every button on that row** and swaps the clicked button's icon
+for a spinner. A second click on a row already working is ignored outright — a double-click
+can land before React repaints, and a duplicated delete is unrecoverable.
+
+The busy state clears on whichever comes first:
+
+1. **The items dataset settles** — the normal end of a `Patch`, `Remove` or `Refresh`.
+2. **8 seconds elapse.** PCF gives no completion callback for an event (`raiseEvent` is
+   fire-and-forget and the Power Fx handler may be async), so this backstop stops a handler
+   that changes no data — `Navigate`, a notification — from stranding the button.
+
+Nothing to configure. The spinner honours `prefers-reduced-motion`.
+
+### 8.4 Placement
+
+- `groupOrder` orders action columns relative to each other.
+- `insertIndex` sets the preferred insertion point among data columns.
+- `overflow = end` forces placement after all data columns.
+- `actionOrder` orders buttons inside a group.
+
+### 8.5 `visibleWhen` / `enabledWhen`
+
+A JavaScript boolean expression with row column logical names bound as variables:
 
 - `status === 'Approved'`
 - `amount > 1000 && approver != null`
 - `true`
 
-## columnConfig schema
+---
 
-Each row maps one logical column to a target zero-based index.
+## 9. Search
 
-| Canonical field | Accepted aliases                                                 |
-| --------------- | ---------------------------------------------------------------- |
-| `logicalName`   | `logicalName`, `columnKey`, `columnId`, `key`, `name`, `groupId` |
-| `index`         | `index`, `targetIndex`, `position`, `order`                      |
+With `SearchableLogicalNames` empty, search covers every text (`SingleLine.*`) column. Set it
+to take control — to narrow a wide table, or to include a column the type sniff skips:
 
-Sparse rules are supported: unspecified columns keep their relative order. For action columns, use the exact `groupId` as the logical identifier.
+```powerappsfx
+SearchableLogicalNames: "cr8fd_firstname,cr8fd_lastname,cr8fd_email,createdby"
+```
 
-### `visible` and `exportable`
+Search is server-driven: the names become one `Or` group, and each column contributes the
+condition its **type** allows.
 
-Two further optional fields control what is rendered and what is exported.
+| Column type | Condition |
+| --- | --- |
+| Text, multiline, **lookup** | `contains(field, term)` |
+| Number, decimal, currency | `Equal` — only when the term parses as a number |
+| Number, non-numeric term | **Skipped** |
+| Date, choice, boolean | **Skipped** |
 
-| Canonical field | Accepted aliases                                          |
-| --------------- | --------------------------------------------------------- |
-| `visible`       | `visible`, `isVisible`, `show`, `display`, `showInColumn` |
-| `exportable`    | `exportable`, `isExportable`, `export`, `includeInExport` |
+Two details worth knowing, both learned from server errors:
 
-Both are genuinely optional, and it is the **presence of the column** that arms the filter —
-so a config written before these existed keeps behaving exactly as it did:
+- **No `%` wildcards.** The host renders the condition as OData `contains()`, which already
+  means "contains". A SQL-style `%term%` arrives as literal text and the server rejects it
+  with `Syntax error: character '%' is not valid at position …`.
+- **Numeric columns are skipped for text terms.** `contains()` on a number is a hard error,
+  and because every clause shares one `Or` group, a single bad column used to fail the whole
+  search rather than simply not matching.
 
-- **No `visible` column** — every data column is rendered, and `columnConfig` only positions
-  them (the original sparse-ordering behaviour).
-- **`visible` column present** — `columnConfig` becomes the source of truth for visibility:
-  only rows where it is truthy are rendered, and any data column not listed at all is
-  hidden. Action columns are configured through `actionConfig` and are never hidden by a
-  `columnConfig` omission.
-- **No `exportable` column** — the export mirrors the screen, so a hidden column is also
-  absent from the workbook.
-- **`exportable` column present** — it overrides visibility for the workbook alone, letting
-  you export a column that is not displayed, or omit one that is.
+A lookup is searched through its `_x_value` primitive, which Dataverse resolves against the
+related record's name — so searching "Kiran" matches rows whose **Created By** is Kiran.
 
-`true`, `"true"`, `"yes"`, `"y"` and `1` all count as truthy; blank or missing does not.
+The dataset's pre-existing filter is captured once and `And`-ed with the search; clearing the
+search restores it.
 
-Both lists follow the same `index` order as the display, so the workbook matches the table.
-Rows with no `index` still count, ordered after the positioned ones.
+---
 
-> **Map the fields in the studio.** A canvas app only forwards the columns you add to the
-> dataset's **Fields** list, not every field in the collection. Select the control → the
-> `columnConfig` dataset → **Fields** → **Add field**, and add `logicalName`, `index`,
-> `visible` and `exportable`. If `logicalName` is not mapped the control receives an empty
-> config and falls back to showing every column; if `visible` is not mapped, `visible: false`
-> is silently ignored. Set `enableDiagnostics = true` and check the console for
-> `columnConfig: field mapping` to see exactly which fields reached the control — a
-> `columnConfig: NOT USABLE` line names the missing field.
+## 10. Sorting
 
-## Selection
+- `SortByDefaultColumnLogicalName` seeds the initial sort in `SortByDefaultColumnDirection`.
+  An unrecognised name is left alone rather than sent to the server as an invalid sort.
+- Left empty, nothing is imposed — the records keep the source's own order, so an unsorted
+  load costs one round trip rather than two. `None` actively strips the source's sort.
+- **Plain header click** sorts by that column alone, cycling `asc → desc → none`.
+- **Shift+click** folds a column in as an additional level. A numbered badge shows priority.
+- **Clear sort button** appears in the toolbar (before the export button) whenever a sort is
+  active, and drops every level at once.
+- **Lookup columns sort by the related record's name.** The request targets `_<name>_value`
+  rather than the bare logical name — ordering by the navigation property itself fails with
+  *"The $orderby expression must evaluate to a single value of primitive type"*, while
+  Dataverse resolves the `_value` form to the related table's primary name field.
 
-`selectionMode` controls the behaviour:
+> Ordering by a name alone is a paging anti-pattern: non-unique sort keys let a record appear
+> on two pages. Expect occasional boundary duplicates when sorting a large table by a name.
 
-| Mode       | Behaviour                                                           |
-| ---------- | ------------------------------------------------------------------- |
-| `None`     | Default. No selection gutter, rows are not clickable.               |
-| `Single`   | Radio gutter. Clicking the selected row again clears it.            |
-| `Multiple` | Checkbox gutter plus a header checkbox that toggles the whole page. |
+---
 
-Clicking anywhere on a row toggles it; the gutter control is there for affordance. On each
-change the control calls the dataset's `setSelectedRecordIds` and raises `onSelectionChange`.
+## 11. Filtering
+
+`enableFilter` adds a filter button that opens a rule builder. Rules combine with `And` or
+`Or`, and operators are offered per column type — text columns get Contains/BeginsWith/
+EndsWith, numbers and dates get comparisons, lookups get the text set (they match the related
+record's name).
+
+Applied filters appear as **chips in a strip under the toolbar**, each reading as one line:
+
+```
+Filters   [ First Name  CONTAINS  kiran ×]  and  [ City  EQUAL  Chennai ×]      Clear all
+```
+
+The field, operator and value are typed differently rather than merely coloured — the field
+is the strong label, the operator small uppercase and muted, the value a tinted pill — so the
+eye separates them without a legend. Remove one with its `×`, or all with **Clear all**. The
+toolbar's panel-toggle button shows and hides the strip, and both it and the filter button
+take an accent tint while filters are applied.
+
+Filter values go across **bare**, for the same reason as search: `Contains`, `BeginsWith` and
+`EndsWith` map to the OData functions `contains()`, `startswith()` and `endswith()`, each
+taking the substring itself.
+
+---
+
+## 12. Paging
+
+- Page sizes: `50, 100, 500, 1000, 2000`.
+- The footer shows the page number, total pages where the count is known, and
+  Total/Loaded/Showing counts.
+- **Total counts are only trusted on Elastic sources.** Set `dataSourceType` accordingly;
+  canvas cannot count an arbitrary result set, so the footer omits what it cannot know.
+- Paging is server-driven via `loadNextPage(true)`. `loadExactPage(n)` was tried and
+  reverted: in canvas it re-pages 1..n internally, so every Next click re-fetched everything
+  up to the target — slower the deeper you went, and on export it multiplied requests enough
+  to trip the host throttle.
+
+---
+
+## 13. Selection
+
+| `selectionMode` | Behaviour |
+| --- | --- |
+| `None` | Default. No gutter, rows not clickable. |
+| `Single` | Radio gutter. Clicking the selected row again clears it. |
+| `Multiple` | Checkbox gutter plus a header checkbox for the whole page. |
+
+Clicking anywhere on a row toggles it — except in an **action cell**, whose clicks operate
+the buttons only. On each change the control calls `setSelectedRecordIds` and raises
+`onSelectionChange`. Selection is tracked by record id and is **not** cleared when paging, so
+a multi-page selection accumulates.
 
 ### Reading the selection
 
-There are **no** selection output properties, and there deliberately must not be. A
-dataset-bound code component already exposes `Selected` and `SelectedItems` in Power Fx —
-the platform provides them, populated by `setSelectedRecordIds`. They are real records and
-tables, so the fields are the dataset's own columns with no parsing:
+There are deliberately **no** selection output properties. A dataset-bound code component
+already exposes `Selected` and `SelectedItems`, provided by the platform:
 
 ```powerapps
-// The most recently selected row
-Table1.Selected.cr8fd_firstname
-
-// Every selected row
-ForAll(Table1.SelectedItems, ThisRecord.cr8fd_email)
-CountRows(Table1.SelectedItems)
+datatable1.Selected.cr8fd_firstname
+ForAll(datatable1.SelectedItems, ThisRecord.cr8fd_email)
+CountRows(datatable1.SelectedItems)
 ```
 
-Declaring properties of those names on the control collides with the platform's own and
-makes the canvas designer fail every component update with "Updating the code components
-failed", naming the control but giving no reason. Nothing catches it earlier —
-`pcf-scripts build` passes and so does `pac solution import`; only the designer rejects it.
+Declaring properties of those names collides with the platform's own and makes the designer
+fail every component update with *"Updating the code components failed"*, naming the control
+but giving no reason — `pcf-scripts build` and `pac solution import` both pass first.
 
-Selection is tracked by dataset record id and is **not** cleared when paging, so a
-multi-page selection accumulates.
+---
 
-## Excel export
+## 14. Excel export
 
-With `enableExport` on, a download button appears in the toolbar and produces a real `.xlsx`
-workbook — written directly, with no spreadsheet library and so no bundle cost beyond ~10 KB.
+`enableExport` adds a download button that produces a real `.xlsx` — written directly, with
+no spreadsheet library and so no bundle cost beyond ~10 KB.
 
-- **Columns** come from `columnConfig` in its defined order, filtered by `exportable` as
-  described above. With no `columnConfig` rows, the visible data columns are used instead.
-  Action columns never export.
-- **Rows** cover the whole dataset, not just the current page. The export walks every page
-  from the first, accumulating as it goes, then returns the table to page one. On a large
-  table this is one request per page — watch it with `enableDiagnostics`.
-- **Types**: numeric values stay numeric so Excel can sum them. Everything else exports as
-  the formatted text shown in the table, which keeps identifiers such as `000123` intact
-  rather than letting Excel round or strip them.
-- **No row or page cap**: the walk runs until the data genuinely ends, so the whole dataset
-  is exported however large it is. A short page (fewer records than the page size) is
-  *not* treated as the end — some hosts hand back a partial batch mid-walk without the
-  query actually being exhausted, which previously cut exports short well before the real
-  end. The only things that stop the walk are a page that adds no new record (the seen-set
-  dedup catches a host repeating a page) or, on Elastic sources only, an explicit
-  `hasNextPage=false`.
-- **Paced, not a tight loop**: there is a short pause (~300ms) before every page request.
-  Firing requests back-to-back was tripping a host throttle after ~30k records, which then
-  returned stale, already-seen pages while still reporting more existed — the export would
-  end early at a point that varied run to run. Pacing keeps the burst under that threshold.
-  The trade is time: a large export is many paced round trips, so a 100k-row table takes a
-  few minutes, not seconds. Watch progress live via the footer's `Loaded:` count, or the
-  console with `enableDiagnostics` on. A page that still comes back with nothing new is
-  retried a few times with a longer pause before the walk trusts it as the real end.
-- `exportFileName` sets the name (default `export`); the `.xlsx` extension is added if
-  missing, and the same name becomes the sheet name, sanitised to Excel's rules.
+- **Columns** come from `columnConfig` in its order, filtered by `exportable`. Action columns
+  never export.
+- **Rows** cover the whole dataset, not just the current page: the export walks every page
+  from the first, then returns the table to page one.
+- **Types**: numbers stay numeric so Excel can sum them. Everything else exports as the
+  formatted text shown in the table, keeping identifiers such as `000123` intact.
+- **No row or page cap.** A short page is *not* treated as the end — some hosts hand back a
+  partial batch mid-walk. The walk stops on a page that adds no new record, or on Elastic
+  sources an explicit `hasNextPage=false`.
+- **Paced, not a tight loop**: ~300ms before every page request. Back-to-back requests tripped
+  a host throttle after ~30k records, which then returned stale pages while still reporting
+  more existed. The trade is time — a 100k-row export takes minutes, not seconds. Watch the
+  footer's `Loaded:` count.
+- `exportFileName` sets the name (default `export`); `.xlsx` is added if missing and the same
+  name becomes the sheet name, sanitised to Excel's rules.
 
-## Output payload examples
+---
+
+## 15. Outputs and events
 
 `ClickedActionPayload`:
 
@@ -487,117 +647,169 @@ workbook — written directly, with no spreadsheet library and so no bundle cost
 }
 ```
 
-## Sort behavior on load
+### 15.1 `SelectedActionRow`
 
-`SortByDefaultColumnLogicalName` seeds the initial sort:
+Clicking an action publishes every column of that row as an **object**, **without selecting
+the row** — so it works with `selectionMode = None` and never disturbs `Selected`. Read a
+field directly, exactly like `Selected`:
 
-- Set to a column's logical name: the table loads sorted ascending by that column.
-- Left empty: any sort the host supplies (Dataverse view default, Power Fx binding) is
-  discarded so the table starts unsorted.
-- A name that matches no column is ignored, leaving the host's sort untouched rather than
-  sending an invalid sort to the server.
+```powerappsfx
+// No ParseJSON
+datatable1.SelectedActionRow.cr8fd_firstname
+datatable1.SelectedActionRow.createdby          // the related record's name
+Value(datatable1.SelectedActionRow.cr8fd_index) // numbers stay numbers
 
-The default is seeded once. As soon as the user toggles a header their choice owns the
-sort and the default is not reapplied.
+// datatable1.OnRowAction
+Switch(
+    Self.ClickedActionKey,
+    "view",   Navigate(scrDetail, ScreenTransition.Cover),
+    "delete", Remove(BankCustomers,
+                  LookUp(BankCustomers,
+                      cr8fd_bankcustomersid = GUID(Self.SelectedActionRow.dataSetRecordId)))
+)
+```
 
-## Radix icon support
+This uses `of-type="Object"`, the framework's only non-scalar property type — which is why it
+is `usage="output"` rather than `bound`. Alongside your columns it always carries
+`dataSetRecordId`, plus `entityUniqueIdentifierValue` when that input is set. Values stay raw
+where the platform gives a primitive and fall back to displayed text otherwise, notably for
+lookups. **`SelectedActionRowJson`** carries the same row as a string for `ParseJSON` users.
 
-All `*Icon` exports from `@radix-ui/react-icons` are available by name. Matching is case-insensitive, ignores non-alphanumeric characters, and accepts the name with or without the `Icon` suffix — so `Pencil1Icon`, `Pencil1`, `pencil1` and `pencil-1` all resolve to the same icon.
+### 15.2 Column resize
 
-Backward-compatible aliases:
+Releasing a resize raises `onColumnExpand` and sets `ExpandedColumnLogicalName` /
+`ExpandedColumnWidth` — once on mouse-up, not per pixel of the drag:
 
-| Alias     | Resolves to          |
-| --------- | -------------------- |
-| `approve` | `CheckIcon`          |
-| `reject`  | `Cross2Icon`         |
-| `more`    | `DotsHorizontalIcon` |
-| `edit`    | `Pencil1Icon`        |
-| `delete`  | `TrashIcon`          |
-| `view`    | `EyeOpenIcon`        |
-| `upload`  | `UploadIcon`         |
-| `info`    | `InfoCircledIcon`    |
+```powerappsfx
+// datatable1.OnColumnExpand — remember the user's widths
+Patch(colWidths,
+    LookUp(colWidths, logicalName = Self.ExpandedColumnLogicalName),
+    { logicalName: Self.ExpandedColumnLogicalName,
+      width:       Self.ExpandedColumnWidth })
+```
 
-## Search behavior
+---
 
-- Only columns whose `dataType` starts with `SingleLine.` are searchable.
-- The search box builds a `FilterExpression` with one `Like` condition per searchable column, OR'd together.
-- The dataset's pre-existing filter is captured once and AND'd with the search filter; clearing the search restores the original.
+## 16. Lookup columns
 
-## Sort behavior
+Lookups work in canvas, but only with the app configured correctly. All three are required:
 
-- `SortByDefaultColumnLogicalName` seeds the initial sort, in the direction given by
-  `SortByDefaultColumnDirection` (`ASC` by default). The name is matched against both the
-  column's logical name and its dataset alias; an unrecognised name is left alone rather
-  than sent to the server as an invalid sort.
-- Leaving `SortByDefaultColumnLogicalName` blank imposes nothing. The records keep whatever
-  order the source returned them in, including a Dataverse view's own default sort — no
-  clearing request is issued, so an unsorted load costs one round trip rather than two.
-- Either way the default is applied once. Clicking a header takes over from then on and
-  cycles `asc -> desc -> none`.
-- Multi-column sort is supported; the UI shows a small index badge for non-primary sorts.
+1. **Add the related table as an app data source** and refresh — `createdby` and `modifiedby`
+   point at **Users** (`systemuser`). Without it the platform hands the control `null` for
+   both accessors even though the column's metadata arrives intact.
+2. **Add the lookup field to the dataset's Fields** list in the studio.
+3. **Reference the logical name with no dot** in `columnConfig` — `createdby`, not
+   `CreatedBy` or `account.primarycontactid`.
 
-## Paging
+When it works the cell shows the related table's **primary name** column (`systemuser` →
+`fullname`). Showing a *different* column of the related table has no direct route — use a
+formula column on the table, since `AddColumns` in Power Fx is non-delegable and breaks
+paging.
 
-- Page sizes: `50, 100, 500, 1000, 2000`.
-- Default page size: `500` (forced once on first load).
-- Paging is server-driven and loads one page at a time.
+Sorting, filtering and search all target the `_x_value` primitive, which needs no metadata
+and works on canvas. If a lookup renders blank across a whole page, the control logs a
+warning naming the column and drops it from the filter picker, since a condition on it could
+only match nothing.
 
-### `loadExactPage` experiment
+---
 
-Every paging call site requests an absolute page number via `dataset.paging.loadExactPage(n)`
-— Next, Previous, and the export walk alike — rather than asking the host to advance its own
-internal cursor via `loadNextPage(true)`/`loadPreviousPage(true)`. Prompted by Microsoft's own
-reference sample, [powercat-code-components/DetailsList](https://github.com/microsoft/powercat-code-components/tree/main/DetailsList),
-which uses `loadExactPage` exclusively and never calls `loadNextPage`/`loadPreviousPage` at
-all. The hypothesis: a rapid, unpaused burst of `loadNextPage` calls (exactly what the export
-walk does) is a plausible way for a host's internal "current page" cursor to lose track under
-load — which would surface as sporadic empty pages at inconsistent points between runs, which
-is what was observed here before this change. `loadExactPage` does not depend on any such
-cursor.
+## 17. Loading feedback
 
-The previous `loadNextPage`/`loadPreviousPage(true)` calls are left in the source, commented
-out immediately next to their `loadExactPage` replacement, so this can be compared or rolled
-back without reconstructing it. The last-page detection logic itself — short pages don't end
-an export, `hasNextPage` is only trusted on Elastic, an empty page gets retried before being
-trusted as the real end — is unchanged; only which API call requests the page has changed.
-- The page cursor is tracked by the control, because canvas does not report a reliable
-  `firstPageNumber`. It resets to page 1 on search, sort, refresh, and page-size change.
-- `totalResultCount` is only reliable on **Elastic** tables. Set `dataSourceType` to match
-  the bound source: on `Standard` and `Other` the total is ignored entirely and the footer
-  omits it and the page count rather than rendering `-1` or a capped value.
-- The footer shows two counts, since `loadNextPage(true)` keeps only the current page in
-  the dataset rather than accumulating:
-  - **Showing** — the current page's record count (`dataset.sortedRecordIds.length`).
-  - **Loaded** — unique records pulled into memory for the whole current query so far.
-    On plain browsing this stays close to Showing; during an export it climbs page by page
-    as a live progress indicator, since the export walk drives the same `items` dataset.
-    It resets to 0 whenever a fresh query starts (search, sort, refresh, page size, export).
-- `hasNextPage` is also only reliable on **Elastic** tables — canvas leaves it `true` past
-  the end of the data — so Next is decided without it elsewhere:
-  - Records returned **equal** the page size: a further page may exist, Next is enabled.
-  - Records returned are **fewer** than the page size: that is the last page, Next off.
-  - A next-page request that comes back **empty**, or holding the **same record ids** as
-    the page already on screen, means the host had nothing left to give. The cursor rolls
-    back, Next latches off, and an empty result steps back to the last good page so the
-    table is never left blank.
-- The latch clears on anything that re-runs the query (search, sort, refresh, page size)
-  and on deliberately paging backwards.
-- Search, sort, refresh, and page-size changes all reset the cursor to page 1 and call
-  `paging.reset()`, so paging stays correct after filtering or re-sorting.
-- Page buttons are ignored while a load is in flight, so rapid clicks cannot queue
-  overlapping requests.
-- Skeleton rows are rendered during search, refresh, paging, and page-size transitions, and
-  on first load until rows arrive.
-- Only actual records end the first-load skeleton. A completed loading cycle is not treated
-  as proof, because canvas reports `loading` true then false over an empty set before it
-  delivers anything — trusting that flashed "No records" over a load still in progress.
-- A genuinely empty binding is resolved by a grace timer instead (3s). The wait restarts
-  while the host is still fetching, up to 8 times, so a slow first load keeps its skeleton
-  while an empty table still settles promptly.
-- A load is considered settled once the host has gone quiet for 600ms after the request was
-  issued, regardless of what its `loading` flag reports. Some hosts (observed on a plain
-  refresh) never flip `loading` back to `false` at all; without this override the skeleton
-  could only come down via the 2s hard safety timer, or not at all if that path had its own
-  issue.
-- The progress bar above the header is active during an export, which walks every page and
-  so outlasts any single load. Ordinary loading uses the skeleton alone.
+| Action | Row skeleton | Progress bar | Footer counts |
+| --- | --- | --- | --- |
+| First load | ✅ | — | shown |
+| Refresh, paging, page size | ✅ | — | shown |
+| **Sort** | ✅ | ✅ | `Updating…` |
+| **Filter** (apply and clear) | ✅ | ✅ | `Updating…` |
+| **Search** | ✅ | ✅ | `Updating…` |
+| Excel export | ✅ | ✅ | shown |
+
+Sort, filter and search re-query the whole set, so they run the progress bar as well as the
+skeleton, and the footer shows `Updating…` — the counts describe the result set being
+replaced, and printing them would state a number about to be wrong. The bar uses
+`accentColor` unless `progressBarColor` overrides it.
+
+The skeleton stays up for a **minimum of 320ms** once raised. A cached page settles within a
+frame, so without it the skeleton mounted and unmounted before the browser painted and the
+click looked inert. A genuinely slow load is unaffected.
+
+---
+
+## 18. Radix icons
+
+**Every** icon on [radix-ui.com/icons](https://www.radix-ui.com/icons) is available by name —
+the control indexes all `*Icon` exports at build time, so there is no allow-list to extend.
+Copy the name from the Radix site into `icon`.
+
+Matching is case-insensitive, ignores non-alphanumerics, and accepts the name with or without
+the `Icon` suffix — `Pencil1Icon`, `Pencil1`, `pencil1` and `pencil-1` all resolve. An
+unrecognised name renders no icon (the label still shows).
+
+Convenience aliases: `approve` → `CheckIcon`, `reject` → `Cross2Icon`, `more` →
+`DotsHorizontalIcon`, `edit` → `Pencil1Icon`, `delete` → `TrashIcon`, `view` → `EyeOpenIcon`,
+`upload` → `UploadIcon`, `info` → `InfoCircledIcon`.
+
+---
+
+## 19. Diagnostics
+
+`enableDiagnostics` traces every dataset request with a running count, then what came back:
+
+```
+[datatable] request: next → loadNextPage  { apiCallCount: 3, fromPage: 1, toPage: 2, pageSize: 500 }
+[datatable] settled: next                 { apiCallCount: 3, page: 2, recordsReturned: 500, elapsedMs: 412 }
+```
+
+One `request:` line per user action is the expected pattern — more than one per click means
+the host is re-querying. `settled:` carries `elapsedMs`, the wall time from request to
+skeleton down; compare it against the network timing, because a large gap is client-side
+work, not the fetch. `projected rows` reports the cost of turning records into rows and only
+appears on a cache miss.
+
+Useful specifics:
+
+- `columnConfig: NOT USABLE` / `fields not mapped` — names the field that never reached the
+  control, the usual cause of an empty table.
+- `search: columns skipped for this term` — which columns the term could not match.
+- `getFormattedValue — raw, first record, every column` — what the host actually returns per
+  column, the definitive check for a blank lookup.
+
+Export logging is deliberately sparse — `export: progress` every 20th page, and a final
+`export: complete` carrying `stoppedBecause`, the one place the stop decision is explained.
+
+Leave it off in production.
+
+---
+
+## 20. Performance notes
+
+`updateView` fires for container resizes and output changes as well as new data, so the
+expensive work is cached rather than repeated:
+
+- **Row projection** is cached on the record ids, column set and a revision counter bumped
+  when a load settles. Each cell costs two host calls, so a 500-row page over 20 columns is
+  ~20,000 calls — worth doing once per result, not once per render. The per-cell column
+  lookup is a `Map`, not a linear scan.
+- **`settleLoad` returns early when there is nothing to settle.** It is called whenever the
+  host looks idle, which is every quiet pass; without the guard it bumped the revision
+  counter each time and reprojected the entire table continuously.
+- **Config datasets** are cached on their record ids. Parsing `actionConfig` compiles
+  `visibleWhen`/`enabledWhen` through `new Function`, which must not repeat per render.
+- **Callback props are bound once** on the control instance; fresh arrows per pass would
+  defeat the memoisation in the React component.
+
+---
+
+## 21. Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| Table renders no data columns | `columnConfig` is empty or its fields are unmapped. Check **Fields** in the studio and the `columnConfig: NOT USABLE` diagnostic. |
+| Buttons show icons but no labels | `actionConfig` is partially mapped — add `label`, `color` and the rest to its **Fields**. |
+| Lookup cell is blank | The related table is not an app data source, or the field is not in **Fields**. [§16](#16-lookup-columns) |
+| `The $orderby expression must evaluate to a single value of primitive type` | An older build sorting a lookup by its bare name. Fixed in v0.0.118+. |
+| `Syntax error: character '%' is not valid` | An older build sending SQL wildcards to `contains()`. Fixed in v0.0.128+. |
+| Columns collapse to narrow stubs after resizing | Fixed in v0.0.127+, which pins every column's width at the first resize. |
+| First action click does nothing, second fires the previous event | Fixed in v0.0.119+, which raises events only after the platform reads the outputs. |
+| Skeleton never appears on a fast action | Fixed in v0.0.129+ with a 320ms minimum display time. |
+| Component update fails with no reason | A property name colliding with a platform-provided one, such as `Selected`. [§13](#13-selection) |

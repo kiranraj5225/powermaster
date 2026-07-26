@@ -16,10 +16,92 @@ import {
   STYLE_SECTIONS,
 } from "./datatable";
 import { buildXlsx, downloadBlob, type XlsxCell, type XlsxColumn } from "./xlsx";
+import {
+  ORDER_FIELD_ALIASES,
+  normalizeFieldName,
+  logicalMatchesIdentifiers,
+  columnMatchesLogical,
+  buildAliasIndex,
+  readField,
+  readFieldAsString,
+  readFieldAsNumber,
+  readFieldAsBoolean,
+  parseColumnConfig,
+  type ColumnConfigRules,
+} from "./columnConfig";
+import { getDisplayValue, getDisplayValueByFieldName, odataLookupKey } from "./cellValue";
+import { compileRule } from "./expressions";
+import { searchCondition, translateCondition } from "./filterOperators";
+import { nextSorting } from "./sorting";
 
 type DataSet = ComponentFramework.PropertyTypes.DataSet;
 type EntityRecord = ComponentFramework.PropertyHelper.DataSetApi.EntityRecord;
 type FilterExpression = ComponentFramework.PropertyHelper.DataSetApi.FilterExpression;
+
+// visibleWhen/enabledWhen expressions that fail, reported once per distinct expression so a
+// broken rule is visible without flooding the console once per row.
+const warnedRules = new Set<string>();
+function warnRule(message: string, expression: string): void {
+  if (warnedRules.has(expression)) return;
+  warnedRules.add(expression);
+  console.warn(
+    `[datatable] The rule "${expression}" could not be evaluated: ${message}. ` +
+      "It is treated as false, so the button stays hidden or disabled. " +
+      "Use the column's logical name, and either Power Fx (=, <>, And, Or, Not) or " +
+      "JavaScript (===, !==, &&, ||, !) — both are accepted.",
+  );
+}
+
+/**
+ * Turns a cell's display text into the primitive a rule expression expects, used only when
+ * the host gave no raw value. An empty cell becomes null rather than "" so
+ * `field = Blank()`-style checks and `!field` both behave.
+ */
+function coerceForRule(display: string, dataType: string): unknown {
+  if (display === "") return null;
+  if (dataType === "TwoOptions") {
+    return /^(true|yes|y|1)$/i.test(display.trim());
+  }
+  const numeric =
+    dataType.startsWith("Whole") ||
+    dataType.startsWith("Decimal") ||
+    dataType.startsWith("Currency") ||
+    dataType.startsWith("FP") ||
+    dataType.startsWith("Float") ||
+    dataType === "OptionSet";
+  if (numeric) {
+    // Strip the grouping and currency symbols the formatted value carries.
+    const cleaned = display.replace(/[^0-9.\-+eE]/g, "");
+    const n = Number(cleaned);
+    if (Number.isFinite(n)) return n;
+  }
+  return display;
+}
+
+// Cell padding per density preset. Only the vertical half changes — horizontal padding is
+// what keeps columns legible, so it stays constant across presets.
+// Cell padding per density preset, plus the shared chrome height. Header and footer are the
+// table's two frames and are given the SAME height so the grid reads as a balanced block —
+// padding alone left the header visibly shorter, because the footer's controls set its
+// height while the header only had its text.
+const DENSITY_PADDING: Record<string, { header: string; body: string; chrome: number }> = {
+  Compact: { header: "0 16px", body: "4px 16px", chrome: 38 },
+  Default: { header: "0 16px", body: "11px 16px", chrome: 46 },
+  Comfortable: { header: "0 16px", body: "16px 16px", chrome: 54 },
+  Spacious: { header: "0 16px", body: "22px 16px", chrome: 62 },
+};
+
+// Longest an action button stays disabled with its spinner when nothing else releases it.
+// PCF cannot observe an event handler finishing, so this is the backstop that guarantees a
+// button never stays stuck — generous enough for a Patch round trip, short enough to recover.
+const ACTION_BUSY_TIMEOUT_MS = 8000;
+
+const FONT_WEIGHTS: Record<string, number> = {
+  Normal: 400,
+  Medium: 500,
+  SemiBold: 600,
+  Bold: 700,
+};
 
 // Canvas streams one page at a time — the control never asks for the whole set.
 const PAGE_SIZE_OPTIONS = [50, 100, 500, 1000, 2000];
@@ -29,6 +111,10 @@ const DEFAULT_PAGE_SIZE = 500;
 // early is cheap — the records are already on screen and a later arrival re-renders — so
 // this is kept close to a realistic fetch rather than to a worst case.
 const SKELETON_SAFETY_MS = 2000;
+
+// Shortest time the skeleton stays up once raised. Below roughly this, a state change reads
+// as a flicker rather than as feedback — and a cached page can settle in a single frame.
+const MIN_SKELETON_MS = 320;
 
 // How long the host may be quiet after a request before an idle dataset counts as finished.
 const SETTLE_IDLE_MS = 600;
@@ -54,7 +140,7 @@ const EXPORT_EMPTY_RETRY_DELAY_MS = 1200;
 // with no gap tripped a host throttle around ~30k records that then returned stale, already-
 // seen pages while still claiming more existed; pacing keeps the burst under that threshold.
 // The trade is speed: a large export becomes many paced round trips rather than a tight loop.
-const EXPORT_PAGE_PACING_MS = 2000;
+const EXPORT_PAGE_PACING_MS = 2500;
 
 // Aliases accepted in the actionConfig dataset, mapped to canonical field names.
 const ACTION_FIELD_ALIASES: Record<string, string[]> = {
@@ -78,14 +164,6 @@ const ACTION_FIELD_ALIASES: Record<string, string[]> = {
   iconSize:      ["iconsize", "iconwidth"],
   buttonWidth:   ["buttonwidth", "btnwidth", "width"],
   buttonHeight:  ["buttonheight", "btnheight", "height"],
-};
-
-// Aliases accepted in the columnConfig dataset.
-const ORDER_FIELD_ALIASES: Record<string, string[]> = {
-  logicalName: ["logicalname", "columnkey", "columnid", "key", "name", "groupid"],
-  index:       ["index", "targetindex", "position", "order"],
-  visible:     ["visible", "isvisible", "show", "display", "showincolumn"],
-  exportable:  ["exportable", "isexportable", "export", "includeinexport"],
 };
 
 // Host-injected bookkeeping columns (e.g. canvas collections) that must never render.
@@ -133,162 +211,18 @@ function parseTableStyles(raw: string | null): SectionStyles {
   return out;
 }
 
-// ============================================================================
-// Lookup helper — defensive against EntityReference / LookupValue shapes.
-// ============================================================================
+// Lookup/cell display helpers live in ./cellValue (imported above) so they can be
+// unit-tested — index.ts may export only the control class.
 
-function extractLookupName(raw: unknown): string | null {
-  if (raw == null) return null;
-  if (Array.isArray(raw)) {
-    if (raw.length === 0) return null;
-    const names = raw.map((item) => extractLookupName(item)).filter((n): n is string => !!n);
-    return names.length ? names.join(", ") : null;
-  }
-  if (typeof raw === "object") {
-    const obj = raw as Record<string, unknown>;
-    if (typeof obj.name === "string" && obj.name) return obj.name;
-    if (typeof obj.entityType === "string" && typeof obj.id === "string") return obj.id;
-  }
-  if (typeof raw === "string") return raw;
-  return null;
-}
-
-function getDisplayValue(record: EntityRecord, column: ComponentFramework.PropertyHelper.DataSetApi.Column): string {
-  const logical = column.name;
-  const dataType = column.dataType ?? "";
-  if (dataType.startsWith("Lookup")) {
-    const raw = record.getValue(logical);
-    const name = extractLookupName(raw);
-    if (name) return name;
-    const formatted = record.getFormattedValue(logical);
-    return formatted ?? "";
-  }
-  const formatted = record.getFormattedValue(logical);
-  if (formatted != null && formatted !== "") return formatted;
-  const raw = record.getValue(logical);
-  if (raw == null) return "";
-  if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") return String(raw);
-  const name = extractLookupName(raw);
-  return name ?? "";
-}
-
-// ============================================================================
-// Field-by-alias helpers for the configuration datasets.
-// ============================================================================
-
-function normalizeFieldName(value: string | undefined): string {
-  return (value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-/**
- * Maps each canonical config field onto a column of the dataset, matching on the column's
- * logical name or its display name — a Dataverse-backed config table has names like
- * `cr8fd_actionkey`, so only the display name carries the intent.
- *
- * Resolution runs in two passes, and the order matters. An exact canonical-name match is
- * claimed for every field first; only then are the looser aliases considered. Matching
- * column-by-column instead let a broad alias win purely by column order — `key` accepts
- * `name`, so a table's primary Name column was claimed as the action key, leaving the real
- * `label` and `key` columns unmapped. A column is also claimed at most once, so two fields
- * can never resolve to the same value.
- */
-function buildAliasIndex(dataset: DataSet, aliases: Record<string, string[]>): Record<string, string> {
-  const index: Record<string, string> = {};
-  const byNormalized = new Map<string, string>();
-  for (const col of dataset.columns ?? []) {
-    for (const candidate of [normalizeFieldName(col.name), normalizeFieldName(col.displayName)]) {
-      if (candidate && !byNormalized.has(candidate)) byNormalized.set(candidate, col.name);
-    }
-  }
-
-  const claimed = new Set<string>();
-  const claim = (canonical: string, options: string[]): void => {
-    if (index[canonical]) return;
-    for (const option of options) {
-      const column = byNormalized.get(option);
-      if (column && !claimed.has(column)) {
-        index[canonical] = column;
-        claimed.add(column);
-        return;
-      }
-    }
-  };
-
-  // Pass 1: the field's own name, which is always unambiguous.
-  for (const canonical of Object.keys(aliases)) claim(canonical, [normalizeFieldName(canonical)]);
-  // Pass 2: the declared aliases, in the order they are listed.
-  for (const [canonical, options] of Object.entries(aliases)) claim(canonical, options);
-
-  return index;
-}
-
-function readField(record: EntityRecord, fieldLogical: string | undefined): unknown {
-  if (!fieldLogical) return undefined;
-  const raw = record.getValue(fieldLogical);
-  // A canvas collection surfaces its column values through getFormattedValue; getValue
-  // returns null there. The data-cell path already falls back this way, which is why data
-  // columns render while config datasets (read only through here) came back empty. A real
-  // false or 0 is kept — only null/blank falls through.
-  if (raw != null && raw !== "") return raw;
-  const formatted = record.getFormattedValue?.(fieldLogical);
-  return formatted != null && formatted !== "" ? formatted : raw;
-}
-
-function readFieldAsString(record: EntityRecord, fieldLogical: string | undefined): string | undefined {
-  const raw = readField(record, fieldLogical);
-  if (raw == null) return undefined;
-  if (typeof raw === "string") return raw;
-  if (typeof raw === "number" || typeof raw === "boolean") return String(raw);
-  return undefined;
-}
-
-function readFieldAsNumber(record: EntityRecord, fieldLogical: string | undefined): number | undefined {
-  const raw = readField(record, fieldLogical);
-  if (raw == null || raw === "") return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : undefined;
-}
-
-/**
- * Tolerant truthiness for maker-entered flags: Power Fx booleans arrive as real booleans,
- * but the same column typed by hand can be "true", "yes", "1" or "Y".
- */
-function readFieldAsBoolean(record: EntityRecord, fieldLogical: string | undefined): boolean {
-  const raw = readField(record, fieldLogical);
-  if (raw == null || raw === "") return false;
-  if (typeof raw === "boolean") return raw;
-  if (typeof raw === "number") return raw !== 0;
-  if (typeof raw === "string") return /^(true|yes|y|1)$/i.test(raw.trim());
-  return false;
-}
+// Field-by-alias helpers and the columnConfig parser live in ./columnConfig (imported above)
+// so they can be unit-tested in isolation — index.ts, the control entry, may export only the
+// control class, which forbids the extra exports those tests need.
 
 // ============================================================================
 // Expression evaluator — used for visibleWhen / enabledWhen on action buttons.
 // Maker-controlled expressions, evaluated with row values bound as `row`.
 // ============================================================================
 
-function compileRule(expr: string | undefined): ((row: Record<string, unknown>) => boolean) | undefined {
-  if (!expr) return undefined;
-  const trimmed = expr.trim();
-  if (!trimmed) return undefined;
-  if (/^true$/i.test(trimmed)) return () => true;
-  if (/^false$/i.test(trimmed)) return () => false;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
-    const fn = new Function("row", `with(row){ return (${trimmed}); }`) as (
-      row: Record<string, unknown>,
-    ) => unknown;
-    return (row) => {
-      try {
-        return !!fn(row);
-      } catch {
-        return false;
-      }
-    };
-  } catch {
-    return undefined;
-  }
-}
 
 // ============================================================================
 // actionConfig parser — produces synthetic action columns grouped by groupId.
@@ -386,8 +320,10 @@ function parseActionConfig(dataset: DataSet): ActionGroupSpec[] {
       radius: probeString(record, cand.radius) as ActionButtonConfig["radius"],
       color: probeString(record, cand.color),
       tooltip: probeString(record, cand.tooltip),
-      visibleWhen: compileRule(probeString(record, cand.visibleWhen)),
-      enabledWhen: compileRule(probeString(record, cand.enabledWhen)),
+      // A rule that throws is reported once rather than silently hiding or disabling every
+      // button, which is otherwise indistinguishable from the condition being false.
+      visibleWhen: compileRule(probeString(record, cand.visibleWhen), warnRule),
+      enabledWhen: compileRule(probeString(record, cand.enabledWhen), warnRule),
       actionOrder: probeNumber(record, cand.actionOrder),
       iconSize: probeNumber(record, cand.iconSize),
       buttonWidth: probeNumber(record, cand.buttonWidth),
@@ -471,112 +407,27 @@ interface ExportRun {
    * been sent, which would double-count the attempt.
    */
   retryPending: boolean;
-  /**
-   * Absolute page number whose settle is currently being evaluated — i.e. the page most
-   * recently requested via `loadExactPage`, whether that request is still pending or has
-   * just landed. A retry re-fires this exact number (the page that came back empty); a
-   * successful advance computes `lastRequestedPage + 1`, fires that, and only THEN moves
-   * this forward — never eagerly, since eagerly advancing it before knowing whether the
-   * in-flight request would succeed was what caused an empty page's retry to silently
-   * target the WRONG page number in an earlier version of this logic.
-   */
-  lastRequestedPage: number;
+  originalPageSize: number;
 }
 
 
-interface ColumnConfigRules {
-  /** Column key to target position, driving the rendered order. */
-  order: Map<string, number>;
-  /**
-   * Every logical name the config lists, whatever its visible flag. When any of these match
-   * a real data column the config governs visibility — it becomes the allow-list — so a
-   * listed column shows and an unlisted one is hidden.
-   */
-  listed: string[];
-  /** Listed columns that should render, in index order (i.e. not marked visible=false). */
-  visibleOrder: string[];
-  /** Columns to export, in index order. */
-  exportOrder: string[];
-  hasVisibleField: boolean;
-  hasExportableField: boolean;
-}
-
-function parseColumnConfig(dataset: DataSet): ColumnConfigRules {
-  const rules: ColumnConfigRules = {
-    order: new Map<string, number>(),
-    listed: [],
-    visibleOrder: [],
-    exportOrder: [],
-    hasVisibleField: false,
-    hasExportableField: false,
-  };
-  if (!dataset?.sortedRecordIds || dataset.sortedRecordIds.length === 0) return rules;
-
-  const fieldIndex = buildAliasIndex(dataset, ORDER_FIELD_ALIASES);
-  rules.hasVisibleField = fieldIndex.visible != null;
-  rules.hasExportableField = fieldIndex.exportable != null;
-
-  const listed: { logical: string; index: number }[] = [];
-  const visible: { logical: string; index: number }[] = [];
-  const exportable: { logical: string; index: number }[] = [];
-
-  for (const recordId of dataset.sortedRecordIds) {
-    const record = dataset.records[recordId];
-    if (!record) continue;
-    const logical = readFieldAsString(record, fieldIndex.logicalName);
-    if (!logical) continue;
-
-    const index = readFieldAsNumber(record, fieldIndex.index);
-    if (index != null && index >= 0) rules.order.set(logical, index);
-    // Rows with no index still count; they simply sort after the positioned ones.
-    const sortAt = index ?? Number.MAX_SAFE_INTEGER;
-
-    listed.push({ logical, index: sortAt });
-
-    // A column shows only when it is listed AND its `visible` flag is truthy. `visible` is
-    // mandatory: a listed row without visible=true stays hidden, which is how a column is
-    // exported without being displayed. The one concession is a config that carries no
-    // `visible` field at all — there the maker is not using visibility, so listing alone
-    // shows the column rather than blanking the table.
-    const isVisible = rules.hasVisibleField
-      ? readFieldAsBoolean(record, fieldIndex.visible)
-      : true;
-    if (isVisible) visible.push({ logical, index: sortAt });
-
-    // `exportable` overrides visibility for the workbook; without it, export mirrors what
-    // is on screen, so hiding a column also drops it from the file.
-    const isExportable = rules.hasExportableField
-      ? readFieldAsBoolean(record, fieldIndex.exportable)
-      : isVisible;
-    if (isExportable) exportable.push({ logical, index: sortAt });
-  }
-
-  listed.sort((a, b) => a.index - b.index);
-  visible.sort((a, b) => a.index - b.index);
-  exportable.sort((a, b) => a.index - b.index);
-  rules.listed = listed.map((e) => e.logical);
-  rules.visibleOrder = visible.map((e) => e.logical);
-  rules.exportOrder = exportable.map((e) => e.logical);
-  return rules;
-}
+// ColumnConfigRules and parseColumnConfig now live in ./columnConfig (imported above).
 
 /**
- * Restricts the table to the data columns the config lists. columnConfig acts as an
- * allow-list: whenever any listed name matches a real data column, only listed columns show
- * (minus any marked visible=false), and unlisted ones are hidden.
+ * columnConfig is the sole source of data columns (DetailsList-style). Only its `visible`
+ * logical names render as data columns — each matched against every identifier a column carries
+ * (logical name, source name, Canvas alias) — and every other field the items dataset exposes
+ * is hidden. The items dataset supplies the values, never the column set.
  *
- * The match check is the safety valve. If the config is empty, or every listed name is a
- * typo that matches nothing, the config is treated as not governing visibility and all
- * columns render — so a misconfigured list never blanks the whole table. Action columns come
- * from actionConfig and always pass.
+ * With no columnConfig rows, no data column renders at all — the table is blank (only action
+ * columns, which come from actionConfig, still pass). There is deliberately no "fall back to
+ * the items fields" valve: a blank columnConfig means a blank table, and a listed name that
+ * resolves nothing simply renders no column, surfacing the misconfiguration.
  */
 function applyColumnVisibility(columns: TableColumn[], rules: ColumnConfigRules): TableColumn[] {
-  const listed = new Set(rules.listed);
-  const governs = columns.some((c) => c.type === "data" && listed.has(c.key));
-  if (!governs) return columns;
-
-  const allowed = new Set(rules.visibleOrder);
-  return columns.filter((c) => c.type !== "data" || allowed.has(c.key));
+  return columns.filter(
+    (c) => c.type !== "data" || rules.visibleOrder.some((logical) => columnMatchesLogical(c, logical)),
+  );
 }
 
 function applyColumnOrder(columns: TableColumn[], rules: Map<string, number>): string[] {
@@ -584,8 +435,8 @@ function applyColumnOrder(columns: TableColumn[], rules: Map<string, number>): s
 
   const keyForLogical = (logical: string): string | undefined => {
     for (const c of columns) {
-      if (c.type === "action" && c.actionGroupId === logical) return c.key;
-      if (c.type === "data" && c.key === logical) return c.key;
+      if (c.type === "action" && logicalMatchesIdentifiers(logical, c.actionGroupId, c.key)) return c.key;
+      if (c.type === "data" && columnMatchesLogical(c, logical)) return c.key;
     }
     return undefined;
   };
@@ -645,6 +496,16 @@ function mergeActionColumns(dataColumns: TableColumn[], groups: ActionGroupSpec[
 export class datatable implements ComponentFramework.ReactControl<IInputs, IOutputs> {
   private notifyOutputChanged: () => void;
   private context: ComponentFramework.Context<IInputs>;
+  private dynamicallyRequestedColumns = new Set<string>();
+  // Lookup columns that produced no display text for ANY record on the projected page —
+  // the canvas signature (the host describes the column but never hydrates its values).
+  // Determined from the already-projected rows, so it costs no extra host calls. Feeds the
+  // one-time maker warning and removes the columns from the filter panel's field picker,
+  // where a condition against them could never match anything.
+  private valuelessLookupColumns = new Set<string>();
+  private valuelessLookupWarned = new Set<string>();
+  // The raw-record object dump is an investigation aid; once per control instance is enough.
+  private rawRecordDumped = false;
 
   // Output state.
   private selectedRecordId = "";
@@ -653,6 +514,16 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   private clickedActionPayload = "";
   private movedColumnLogicalName = "";
   private movedColumnIndex = 0;
+  // `<dataSetRecordId>::<actionKey>` of the action whose OnRowAction is in flight, or null.
+  private busyActionKey: string | null = null;
+  private actionBusyTimer: number | null = null;
+  private selectedActionRow: Record<string, unknown> | undefined = undefined;
+  private selectedActionRowJson = "";
+  private expandedColumnLogicalName = "";
+  private expandedColumnWidth = 0;
+  // Events waiting for the platform to read the outputs they belong to. Drained in
+  // getOutputs — see emitAfterOutputs for why raising them any earlier misfires.
+  private readonly pendingEvents: string[] = [];
 
   // Internal UI state.
   private searchValue = "";
@@ -674,6 +545,10 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   // Whether the host has confirmed the in-flight load by reporting the dataset busy.
   private loadStarted = false;
   private skeletonTimer: number | null = null;
+  // When the current skeleton was raised, and the timer that defers a settle arriving before
+  // MIN_SKELETON_MS has elapsed.
+  private skeletonShownAt = 0;
+  private minSkeletonTimer: number | null = null;
   // Page the in-flight request is trying to reach; applied only once records confirm it.
   private pendingPageTarget: number | null = null;
   private firstLoadGraceTimer: number | null = null;
@@ -707,10 +582,20 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     listed: [],
     visibleOrder: [],
     exportOrder: [],
+    labels: new Map<string, string>(),
+    entityAliases: new Map<string, string>(),
+    widths: new Map<string, number>(),
+    minWidths: new Map<string, number>(),
+    expandable: new Map<string, boolean>(),
     hasVisibleField: false,
     hasExportableField: false,
   };
   private cachedOrderKey = "";
+  // Change detection for notifyOutputChanged: the last-seen signatures of the two config
+  // datasets. A change to either nudges the host to re-enter updateView so maker edits to
+  // column order or action buttons take effect at once. null means "not yet baselined".
+  private lastActionConfigSig: string | null = null;
+  private lastColumnConfigSig: string | null = null;
   // The column set the stable handlers below close over.
   private currentColumns: TableColumn[] = [];
   // Every data column before visibility filtering; the export reads this so a column hidden
@@ -730,8 +615,8 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   private readonly handleNextPage = (): void => this.nextPage();
   private readonly handlePreviousPage = (): void => this.previousPage();
   private readonly handlePageSizeChange = (size: number): void => this.setPageSize(size);
-  private readonly handleToggleSort = (key: string): void =>
-    this.toggleSort(key, this.currentColumns);
+  private readonly handleToggleSort = (key: string, additive: boolean): void =>
+    this.toggleSort(key, this.currentColumns, additive);
   private readonly handleColumnOrder = (payload: ColumnOrderChangePayload): void =>
     this.handleColumnOrderChange(payload, this.currentColumns);
   private readonly handleActionClick = (payload: RowActionPayload): void =>
@@ -739,6 +624,16 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   private readonly handleSelection = (recordIds: string[]): void =>
     this.handleSelectionChange(recordIds);
   private readonly handleExport = (): void => this.startExport();
+  private readonly handleResizeEnd = (key: string, width: number): void =>
+    this.handleColumnResizeEnd(key, width);
+  private readonly handleClearSort = (): void => this.clearAllSorts();
+  private handleFilterApply = (filterData: { logicalOperator: "And" | "Or", rules: { id: string, columnKey: string, operator: string, value: unknown }[] }) => {
+    this.applyFilter(filterData);
+  };
+
+  private handleFilterClear = () => {
+    this.clearFilter();
+  };
 
   public init(
     context: ComponentFramework.Context<IInputs>,
@@ -788,6 +683,10 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     const actionDs = context.parameters.actionConfig;
     const columnConfigDs = context.parameters.columnConfig;
 
+    // Nudge the host to re-enter updateView when either config dataset changes, so maker
+    // edits to column order or action buttons are reflected immediately.
+    this.notifyOnConfigChange(actionDs, columnConfigDs);
+
     this.ensureDefaultPageSize(itemsDs);
     this.captureBaseFilter(itemsDs);
     this.applyDefaultSort(itemsDs);
@@ -827,17 +726,71 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     // chance to change.
 
     const orderRules = this.getOrderRules(columnConfigDs);
+
+    // Request any columnConfig column the items binding does not already carry, driven purely
+    // by columnConfig — no getEntityMetadata. A row's optional `entityAlias` selects the
+    // two-argument addColumn(logicalName, entityAlias) form, pulling the column from a linked
+    // entity (addColumn("industry", "account_alias")); without it the one-argument form
+    // requests a column on the primary table (addColumn("cr8fd_account")).
+    // Caveat retained from the skeleton investigation: on canvas a dynamically added LOOKUP
+    // can wedge the items query (loading stays true with zero records) — such columns should
+    // be bound statically in the studio rather than listed here.
+    if (itemsDs.addColumn) {
+      let missingAdded = false;
+      const existingColNames = new Set((itemsDs.columns ?? []).map((c) => c.name));
+
+      const actionKey = datatable.configSignature(actionDs);
+      if (actionKey !== this.cachedActionKey) {
+        this.cachedActionKey = actionKey;
+        this.cachedActionGroups = parseActionConfig(actionDs);
+        this.logConfigMapping("actionConfig", actionDs, ACTION_FIELD_ALIASES);
+        this.logActionData(actionDs);
+      }
+      const actionGroupIds = new Set(this.cachedActionGroups.map((g) => g.groupId));
+
+      for (const logical of new Set(orderRules.listed)) {
+        // A linked-entity column is requested as "<alias>.<column>" in the FIRST argument —
+        // the documented form ("For linked entities concatenate linking entity alias and the
+        // column name, for example: contact_alias.firstname"). The optional second argument
+        // is a column alias, not an entity alias, despite what @types/powerapps-component-
+        // framework names it. A logicalName that already carries the dot is left alone.
+        const entityAlias = orderRules.entityAliases.get(logical);
+        const requestName =
+          entityAlias && !logical.includes(".") ? `${entityAlias}.${logical}` : logical;
+
+        if (existingColNames.has(logical) || existingColNames.has(requestName)) continue;
+        if (actionGroupIds.has(logical)) continue;
+        if (this.dynamicallyRequestedColumns.has(requestName)) continue;
+
+        itemsDs.addColumn(requestName);
+        this.dynamicallyRequestedColumns.add(requestName);
+        missingAdded = true;
+      }
+
+      if (missingAdded) {
+        itemsDs.refresh();
+      }
+    }
+
+    // columnConfig is the sole source of what renders: no columnConfig rows, no data columns.
+    const effectiveRules = orderRules;
+
     // The full data column set is kept for export, which may include a column marked
     // visible=false — hidden from the table but still written to the workbook.
-    const allDataColumns = this.buildDataColumns(itemsDs);
+    const allDataColumns = this.buildDataColumns(itemsDs, effectiveRules);
     this.allDataColumns = allDataColumns;
-    const dataColumns = applyColumnVisibility(allDataColumns, orderRules);
+
+    const dataColumns = applyColumnVisibility(allDataColumns, effectiveRules);
     const merged = this.buildColumns(dataColumns, actionDs);
-    const initialColumnOrder = applyColumnOrder(merged, orderRules.order);
+    const initialColumnOrder = applyColumnOrder(merged, effectiveRules.order);
     // Read by the stable handlers, which must not close over a per-render array.
     this.currentColumns = merged;
 
-    const rows = this.buildRows(itemsDs, dataColumns);
+    // Projected over ALL data columns, not just the visible ones: visibleWhen/enabledWhen
+    // routinely gate on a column the maker does not display (a status or balance), and
+    // SelectedActionRow is expected to carry the whole row. Rendering still walks the
+    // visible set, so the extra keys cost a read each and change nothing on screen.
+    const rows = this.buildRows(itemsDs, allDataColumns);
 
     const props: DatatableProps = {
       columns: merged,
@@ -865,14 +818,35 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       onActionClick: this.handleActionClick,
       containerHeight: context.mode.allocatedHeight,
       containerWidth: context.mode.allocatedWidth,
-      progressBarColor: context.parameters.progressBarColor.raw ?? undefined,
+      // An explicit progressBarColor always wins; otherwise the accent colour drives it, so
+      // one input themes the whole control.
+      progressBarColor:
+        (context.parameters.progressBarColor.raw ?? "").trim() || this.accentColor,
+      accentColor: this.accentColor,
+      toolbarAlignment: context.parameters.toolbarAlignment?.raw ?? "Right",
+      onClearSort: this.handleClearSort,
+      hasActiveSorts: this.activeSorts.length > 0,
+      busyActionKey: this.busyActionKey,
+      themePalettes: {
+        primary: (context.parameters.primaryColor?.raw ?? "").trim() || undefined,
+        secondary: (context.parameters.secondaryColor?.raw ?? "").trim() || undefined,
+        accent: this.accentColor,
+      },
       sectionStyles: this.getSectionStyles(),
+      onColumnResizeEnd: this.handleResizeEnd,
       selectionMode: this.selectionMode,
       selectedRecordIds: this.selectedIds,
       onSelectionChange: this.handleSelection,
       enableExport: context.parameters.enableExport.raw === true,
       exporting: this.exportRun !== null,
       onExport: this.handleExport,
+      enableFilter: context.parameters.enableFilter?.raw === true,
+      onFilterApply: this.handleFilterApply,
+      onFilterClear: this.handleFilterClear,
+      // Lookup columns this host never hydrates — offered in the filter picker they could
+      // only ever build conditions that match nothing.
+      nonFilterableColumns: Array.from(this.valuelessLookupColumns),
+      dataSourceType: context.parameters.dataSourceType?.raw ?? "Standard",
     };
 
     return React.createElement(Datatable, props);
@@ -882,19 +856,52 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   // Dataset → UI props helpers
   // --------------------------------------------------------------------------
 
-  private buildDataColumns(dataset: DataSet): TableColumn[] {
-    const cols = dataset.columns ?? [];
-    return cols
-      .filter((c) => !SYSTEM_COLUMN_NAMES.has((c.name ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")))
-      .map((c) => ({
-        key: c.name,
-        label: c.displayName ?? c.name,
+  private buildDataColumns(dataset: DataSet, rules: ColumnConfigRules): TableColumn[] {
+    // columnConfig — not the items binding — decides which data columns exist, exactly the way
+    // actionConfig decides the action columns. Each listed logical name becomes a column;
+    // metadata (source name, data type, label) is pulled from the matching items field when
+    // one is present so its values resolve. A listed column with no matching items field still
+    // renders — its cells stay blank until that field is surfaced by the items binding (bound
+    // in the studio for canvas, or fetched via addColumn for model-driven).
+    const itemCols = dataset.columns ?? [];
+    return rules.listed.map((logical) => {
+      // A linked-entity column lives under "<alias>.<column>" (the name it was requested by),
+      // so it is matched and read through that qualified name rather than the bare one.
+      const entityAlias = rules.entityAliases.get(logical);
+      const qualified =
+        entityAlias && !logical.includes(".") ? `${entityAlias}.${logical}` : logical;
+      const match =
+        itemCols.find((c) =>
+          logicalMatchesIdentifiers(qualified, c.name, (c as unknown as { alias?: string }).alias),
+        ) ??
+        itemCols.find((c) =>
+          logicalMatchesIdentifiers(logical, c.name, (c as unknown as { alias?: string }).alias),
+        );
+      const alias = match ? (match as unknown as { alias?: string }).alias : undefined;
+      const dataType = match?.dataType ?? "";
+      // Width rules. A fixed `width` is a decision, so it also locks resizing; otherwise the
+      // column is resizable unless `expandable` says no, which is what makes "nothing
+      // specified" mean "freely expandable".
+      const fixedWidth = rules.widths.get(logical);
+      const minWidth = rules.minWidths.get(logical);
+      const expandable = fixedWidth != null ? false : rules.expandable.get(logical) ?? true;
+      return {
+        key: logical,
+        label: rules.labels.get(logical) ?? match?.displayName ?? logical,
         sortable: true,
-        searchable: (c.dataType ?? "").startsWith("SingleLine."),
+        searchable: dataType.startsWith("SingleLine."),
         type: "data",
-        dataType: c.dataType ?? "",
-        dataSetColumnAlias: (c as unknown as { alias?: string }).alias,
-      }));
+        dataType,
+        dataSetColumnAlias: alias,
+        widthPx: fixedWidth,
+        minWidthPx: minWidth,
+        expandable,
+        // The handle buildRows reads the value through — the real items field name when
+        // matched, otherwise the name the column was requested by (qualified for a linked
+        // entity), which resolves once that field is fetched/bound.
+        sourceKey: match?.name ?? qualified,
+      };
+    });
   }
 
   /**
@@ -903,8 +910,31 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
    * is far too expensive to repeat on every render.
    */
   private static configSignature(dataset: DataSet | undefined): string {
-    if (!dataset?.sortedRecordIds) return "";
-    return `${dataset.sortedRecordIds.length}:${dataset.sortedRecordIds.join(",")}`;
+    if (!dataset?.sortedRecordIds || dataset.sortedRecordIds.length === 0) return "";
+    let sig = `${dataset.sortedRecordIds.length}:`;
+    const cols = dataset.columns ?? [];
+    for (const id of dataset.sortedRecordIds) {
+      sig += id;
+      const record = dataset.records[id];
+      if (record) {
+        for (const col of cols) {
+          try {
+            // Read the same way parsing does. A Canvas collection returns its cell values
+            // only through getFormattedValue (getValue is null there), so hashing getValue
+            // alone left the signature blind to edits made by re-running ClearCollect with
+            // new index/visible values — the parse cache and the notifyOutputChanged nudge
+            // both then went stale and the table kept the old configuration.
+            let v: unknown = record.getValue(col.name);
+            if (v == null || v === "") v = record.getFormattedValue?.(col.name) ?? v;
+            sig += "|" + JSON.stringify(v);
+          } catch {
+            // ignore safely
+          }
+        }
+      }
+      sig += ";";
+    }
+    return sig;
   }
 
   /**
@@ -986,6 +1016,46 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   }
 
   /**
+   * Fires notifyOutputChanged when the actionConfig or columnConfig signature changes, buying
+   * the host one extra render cycle after a config edit.
+   *
+   * Be clear about what this is NOT: it is not what makes an edit take effect. getOrderRules
+   * and buildColumns already re-parse off the same signature during THIS updateView, so the
+   * new config is rendered before the deferred notify ever fires — the notify is a follow-up
+   * nudge, not the trigger. It also cannot rescue the case where the host never re-enters
+   * updateView after the bound collection changes, because it only runs while updateView is
+   * already executing. Reacting to a config change fundamentally depends on the host calling
+   * updateView; the control cannot force that.
+   *
+   * Signatures are value-aware (configSignature hashes each cell via getValue/getFormatted
+   * value), so this catches in-place Patch edits too, not just add/remove/reorder. Self-
+   * limiting: the follow-up updateView sees identical signatures and does not notify again.
+   */
+  private notifyOnConfigChange(
+    actionDs: DataSet | undefined,
+    columnConfigDs: DataSet | undefined,
+  ): void {
+    const actionSig = datatable.configSignature(actionDs);
+    const columnSig = datatable.configSignature(columnConfigDs);
+
+    // First pass records the baseline without notifying; the initial render already runs.
+    if (this.lastActionConfigSig === null || this.lastColumnConfigSig === null) {
+      this.lastActionConfigSig = actionSig;
+      this.lastColumnConfigSig = columnSig;
+      return;
+    }
+
+    if (actionSig === this.lastActionConfigSig && columnSig === this.lastColumnConfigSig) {
+      return;
+    }
+
+    this.lastActionConfigSig = actionSig;
+    this.lastColumnConfigSig = columnSig;
+    // Deferred so the notify lands after this updateView returns rather than re-entering it.
+    window.setTimeout(() => this.notifyOutputChanged(), 0);
+  }
+
+  /**
    * Reports how a config dataset's columns were mapped onto the canonical fields, and which
    * fields found nothing. A field silently resolving to the wrong column — or to none — is
    * otherwise invisible until the values come out blank at runtime.
@@ -1038,6 +1108,185 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   }
 
   /**
+   * Dumps the RAW `getFormattedValue` of every candidate name on the first record, then counts
+   * how many of the loaded records return something non-empty for each. Nothing here is
+   * massaged — a null in this log is a null from the host.
+   *
+   * Every name is probed, not just the ones columnConfig asked for and not just lookups: when
+   * a field reads back null under its logical name the question is always "does ANY name on
+   * this record carry the value", and only the full list answers it. The per-record counts
+   * separate "the host never sends this field" from "only some rows have it set".
+   */
+  private logRawFormattedValues(
+    dataset: DataSet,
+    dataColumns: TableColumn[],
+    columnMeta: Map<string, ComponentFramework.PropertyHelper.DataSetApi.Column>,
+  ): void {
+    if (this.context.parameters.enableDiagnostics.raw !== true) return;
+    const ids = dataset.sortedRecordIds;
+    if (ids.length === 0) return;
+
+    // Every name worth probing: what the host describes, what columnConfig asked for (which
+    // may be absent from the host's column list entirely), and — for lookups — the OData
+    // `_<name>_value` key the payload actually carries the value under.
+    const names = new Set<string>();
+    for (const c of dataset.columns ?? []) names.add(c.name);
+    for (const dc of dataColumns) names.add(dc.sourceKey ?? dc.key);
+    // Logical names only — schema names are deliberately not probed. The DetailsList author's
+    // guidance (powercat-creator-kit#197) is that a lookup is referenced by its logical name
+    // with no dot, and that a null value means the related table is missing from the app's
+    // data sources, not that the name is wrong. The one extra key kept is the OData
+    // `_x_value` form, which is derived from the logical name rather than being a second
+    // naming scheme, and only for lookups.
+    for (const c of dataset.columns ?? []) {
+      if (!(c.dataType ?? "").startsWith("Lookup")) continue;
+      const odataKey = odataLookupKey(c.name);
+      if (odataKey) names.add(odataKey);
+    }
+
+    const readFormatted = (record: EntityRecord, name: string): unknown => {
+      try {
+        return record.getFormattedValue(name);
+      } catch (error) {
+        return `<threw: ${error instanceof Error ? error.message : String(error)}>`;
+      }
+    };
+
+    const first = dataset.records[ids[0]];
+    if (first) {
+      const values: Record<string, unknown> = {};
+      const types: Record<string, string> = {};
+      for (const name of names) {
+        values[name] = readFormatted(first, name);
+        const meta = columnMeta.get(name);
+        if (meta?.dataType) types[name] = meta.dataType;
+      }
+      this.logDiagnostic("getFormattedValue — raw, first record, every column", {
+        recordId: ids[0],
+        values,
+        dataTypes: types,
+      });
+    }
+
+    // Coverage across everything currently loaded, so a field that is simply unset on row 1
+    // is not mistaken for a field the host never delivers.
+    const nonEmpty: Record<string, string> = {};
+    for (const name of names) {
+      let count = 0;
+      for (const rid of ids) {
+        const record = dataset.records[rid];
+        if (!record) continue;
+        const value = readFormatted(record, name);
+        if (value != null && value !== "") count++;
+      }
+      nonEmpty[name] = `${count}/${ids.length}`;
+    }
+    this.logDiagnostic("getFormattedValue — non-empty rows per column", { nonEmpty });
+  }
+
+  /**
+   * Dumps the first record as a LIVE object (not serialised) so it can be expanded in
+   * DevTools, then walks its whole graph looking for the lookup values the accessors refuse
+   * to return. `getValue`/`getFormattedValue` are only the public surface — the host builds
+   * these records over some internal store, and if the lookup arrived at all it is in there
+   * under a key those accessors do not map to. The scan reports every path whose key names a
+   * lookup column, or whose value carries an EntityReference-ish shape (id+name, or Value).
+   *
+   * Runs once per control instance: it is an investigation aid, not steady-state telemetry.
+   */
+  private logRawRecordObject(dataset: DataSet): void {
+    if (this.context.parameters.enableDiagnostics.raw !== true) return;
+    if (this.rawRecordDumped) return;
+    const recordId = dataset.sortedRecordIds[0];
+    const record = recordId ? dataset.records[recordId] : undefined;
+    if (!record) return;
+    this.rawRecordDumped = true;
+
+    const lookupNames = (dataset.columns ?? [])
+      .filter((c) => (c.dataType ?? "").startsWith("Lookup"))
+      .map((c) => c.name.toLowerCase());
+
+    // Live references — console.log keeps these expandable in DevTools, unlike the JSON that
+    // logDiagnostic emits (which drops functions and would hide the internals entirely).
+    console.log("[datatable] RAW record object — expand this to inspect:", recordId, record);
+    console.log("[datatable] record own properties:", Object.getOwnPropertyNames(record));
+    const proto = Object.getPrototypeOf(record) as object | null;
+    console.log(
+      "[datatable] record prototype properties:",
+      proto ? Object.getOwnPropertyNames(proto) : null,
+    );
+    console.log("[datatable] lookup columns being hunted:", lookupNames);
+
+    // getColumnInfo is an undocumented runtime API (absent from @types), so its shape is
+    // reported rather than assumed. For a lookup it is the most likely place the host keeps
+    // the annotation metadata — the lookup's target table, and the key it stores the value
+    // under — which is exactly what the accessors are failing to resolve.
+    const columnInfo: Record<string, unknown> = {};
+    for (const c of dataset.columns ?? []) {
+      // Bare name for every column; the `_x_value` variant only where it can exist.
+      const probes = [c.name];
+      if ((c.dataType ?? "").startsWith("Lookup")) {
+        const odataKey = odataLookupKey(c.name);
+        if (odataKey) probes.push(odataKey);
+      }
+      for (const probe of probes) {
+        try {
+          const info = (
+            record as unknown as { getColumnInfo?: (name: string) => unknown }
+          ).getColumnInfo?.(probe);
+          if (info !== undefined) columnInfo[probe] = info;
+        } catch (error) {
+          columnInfo[probe] = `<threw: ${error instanceof Error ? error.message : String(error)}>`;
+        }
+      }
+    }
+    console.log("[datatable] getColumnInfo per column (live objects):", columnInfo);
+
+    // Breadth-limited walk of the object graph. Depth and result caps keep a host that hangs
+    // a large object model off each record from turning this into a hang.
+    const hits: { path: string; value: unknown }[] = [];
+    const seen = new WeakSet<object>();
+    const isReferenceShaped = (value: Record<string, unknown>): boolean =>
+      ("id" in value && "name" in value) ||
+      "entityType" in value ||
+      "logicalName" in value ||
+      "Value" in value;
+
+    const walk = (node: unknown, path: string, depth: number): void => {
+      if (hits.length >= 60 || depth > 6 || node == null || typeof node !== "object") return;
+      if (seen.has(node)) return;
+      seen.add(node);
+
+      for (const key of Object.getOwnPropertyNames(node)) {
+        let value: unknown;
+        try {
+          value = (node as Record<string, unknown>)[key];
+        } catch {
+          continue; // Throwing getter — not our value.
+        }
+        if (typeof value === "function") continue;
+        const childPath = path ? `${path}.${key}` : key;
+        const keyNamesALookup = lookupNames.some((n) => key.toLowerCase().includes(n));
+
+        if (keyNamesALookup) {
+          hits.push({ path: childPath, value });
+        } else if (value != null && typeof value === "object" && !Array.isArray(value)) {
+          if (isReferenceShaped(value as Record<string, unknown>)) {
+            hits.push({ path: childPath, value });
+          }
+        }
+        walk(value, childPath, depth + 1);
+      }
+    };
+    walk(record, "", 0);
+
+    console.log(
+      `[datatable] object-graph scan — ${hits.length} candidate path(s) carrying a lookup name or reference shape:`,
+      hits,
+    );
+  }
+
+  /**
    * Projects the dataset into row objects. Every cell costs two host calls, so the result
    * is cached: updateView fires for container resizes and output changes as well as new
    * data, and reprojecting thousands of cells on those passes is what made sorting feel
@@ -1059,14 +1308,37 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     const columnMeta = new Map<string, ComponentFramework.PropertyHelper.DataSetApi.Column>();
     for (const c of dataset.columns ?? []) columnMeta.set(c.name, c);
 
+    this.logRawFormattedValues(dataset, dataColumns, columnMeta);
+    this.logRawRecordObject(dataset);
+
     const rows = dataset.sortedRecordIds.map((rid) => {
       const record = dataset.records[rid];
       const values: Record<string, string> = {};
       const recordValues: Record<string, unknown> = {};
       for (const dc of dataColumns) {
-        const meta = columnMeta.get(dc.key);
-        if (meta && record) values[dc.key] = getDisplayValue(record, meta);
-        if (record) recordValues[dc.key] = record.getValue(dc.key);
+        if (!record) continue;
+        const sourceKey = dc.sourceKey ?? dc.key;
+        const meta = columnMeta.get(sourceKey);
+        // A column absent from dataset.columns metadata (fetched via addColumn, or a host
+        // that under-reports its columns) still has readable values on the record — the
+        // metadata-less reader keeps such cells from rendering blank under a live header.
+        const display = meta
+          ? getDisplayValue(record, meta)
+          : getDisplayValueByFieldName(record, sourceKey, dc.dataType);
+        values[dc.key] = display;
+
+        let raw: unknown = null;
+        try {
+          raw = record.getValue(sourceKey);
+        } catch {
+          // Unknown field on this host — fall through to the display value below.
+        }
+        // Canvas hosts return null from getValue for whole classes of column while still
+        // producing display text, which would leave every visibleWhen/enabledWhen comparing
+        // against null and silently hiding or disabling the button. Fall back to the
+        // displayed value, coerced to the type the column claims so `amount > 1000` and
+        // `flag = true` behave the way the maker wrote them.
+        recordValues[dc.key] = raw ?? coerceForRule(display, dc.dataType);
       }
       let uidValue: string | undefined;
       if (uidColumn && record) {
@@ -1090,6 +1362,37 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
 
     this.cachedRowsKey = cacheKey;
     this.cachedRows = rows;
+
+    // Value-less lookup detection, from the rows just projected (no extra host calls).
+    // Canvas describes Lookup.Simple columns in dataset.columns but never hydrates their
+    // values — every accessor returns null — so a lookup that yielded no text across a
+    // non-empty page is flagged: warned once (with the formula-column fix) and dropped from
+    // the filter picker. A page where values DO appear (model-driven, or a later refresh)
+    // clears the flag again.
+    if (rows.length > 0) {
+      for (const dc of dataColumns) {
+        const dataType = columnMeta.get(dc.sourceKey ?? dc.key)?.dataType ?? dc.dataType ?? "";
+        if (!dataType.startsWith("Lookup")) continue;
+        const hasAnyText = rows.some((r) => (r.values[dc.key] ?? "") !== "");
+        if (hasAnyText) {
+          this.valuelessLookupColumns.delete(dc.key);
+          this.valuelessLookupWarned.delete(dc.key);
+          continue;
+        }
+        this.valuelessLookupColumns.add(dc.key);
+        if (!this.valuelessLookupWarned.has(dc.key)) {
+          this.valuelessLookupWarned.add(dc.key);
+          console.warn(
+            `[datatable] Lookup column "${dc.key}" returned no values for any of the ${rows.length} loaded records. ` +
+              "Canvas apps do not pass lookup values into code components (the column is described but never hydrated). " +
+              "Fix: add a formula column on the table (e.g. 'Created By'.'Full Name'), " +
+              `then list that column in columnConfig instead of "${dc.key}". ` +
+              "The column has been removed from the filter panel; its cells stay blank on this host.",
+          );
+        }
+      }
+    }
+
     // Skipped during an export: this reprojects once per page walked, and the projected
     // rows are not what the export writes anyway (that reads the dataset directly).
     if (!this.exportRun) {
@@ -1115,6 +1418,19 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
    */
   private beginSkeletonAction(action: SkeletonAction): void {
     this.pendingSkeletonAction = action;
+    this.skeletonShownAt = Date.now();
+    if (this.minSkeletonTimer != null) {
+      window.clearTimeout(this.minSkeletonTimer);
+      this.minSkeletonTimer = null;
+    }
+    // Start the request clock HERE, not at the countRequest call that follows. The
+    // notifyOutputChanged below re-enters updateView synchronously, and there
+    // `quietSinceRequest` compares against requestIssuedAt — which would still hold the
+    // PREVIOUS request's timestamp, seconds old. That reads as "the host has gone quiet",
+    // settles the load immediately, and tears the skeleton down on the very render meant to
+    // show it. Stamping it now means the action gets its full SETTLE_IDLE_MS before any
+    // quiet-based settle can apply.
+    this.requestIssuedAt = Date.now();
     if (this.skeletonTimer != null) window.clearTimeout(this.skeletonTimer);
     // Last resort. If the host neither moves the records nor clears its loading flag —
     // what happens when a next-page request lands on the end of the data — nothing else
@@ -1133,13 +1449,53 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
    * paging boundary judge whatever came back.
    */
   private settleLoad(dataset: DataSet): void {
+    // Nothing to settle: no user-initiated load in flight, no export walking pages, and the
+    // records are exactly the ones already projected. The caller settles whenever the host
+    // looks idle, which is true on EVERY quiet updateView pass — and each of those passes
+    // used to bump rowsRevision, invalidating the row cache and reprojecting every cell of
+    // an unchanged table (visible in the diagnostics as an endless run of identical
+    // "settled: initial" + "projected rows … cellReads: 11000" pairs).
+    const recordsMoved = dataset.sortedRecordIds.join("|") !== this.pageSignature;
+    if (
+      this.pendingSkeletonAction === null &&
+      !this.loadStarted &&
+      !this.exportRun &&
+      !recordsMoved
+    ) {
+      return;
+    }
+
+    // Hold the skeleton for a minimum span once it has been raised. A cached page — the
+    // common case for Next, where canvas often already holds the rows — settles within a
+    // frame, so the skeleton was mounted and torn down before it could paint and the click
+    // looked like it did nothing. Deferring the settle by the remainder makes the transition
+    // perceivable without slowing a genuinely slow load, which has long since passed this.
+    if (this.pendingSkeletonAction !== null && !this.exportRun) {
+      const shownFor = Date.now() - this.skeletonShownAt;
+      if (shownFor < MIN_SKELETON_MS) {
+        if (this.minSkeletonTimer != null) window.clearTimeout(this.minSkeletonTimer);
+        this.minSkeletonTimer = window.setTimeout(() => {
+          this.minSkeletonTimer = null;
+          this.settleLoad(this.context.parameters.items);
+          this.notifyOutputChanged();
+        }, MIN_SKELETON_MS - shownFor);
+        return;
+      }
+    }
+
     if (this.skeletonTimer != null) {
       window.clearTimeout(this.skeletonTimer);
       this.skeletonTimer = null;
     }
+    if (this.minSkeletonTimer != null) {
+      window.clearTimeout(this.minSkeletonTimer);
+      this.minSkeletonTimer = null;
+    }
     const completedAction = this.pendingSkeletonAction;
     this.pendingSkeletonAction = null;
     this.loadStarted = false;
+    // Data has landed, so whatever an action button kicked off has finished its round trip.
+    this.clearActionBusy();
     // New data has landed: values may differ even where the record ids do not.
     this.rowsRevision += 1;
 
@@ -1167,9 +1523,11 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       });
     }
 
-    for (const rid of dataset.sortedRecordIds) {
-      const record = dataset.records[rid];
-      this.loadedRecordIds.add(record?.getRecordId() || rid);
+    if (this.pendingSkeletonAction === null && !this.exportRun) {
+      for (const rid of dataset.sortedRecordIds) {
+        const record = dataset.records[rid];
+        this.loadedRecordIds.add(record?.getRecordId() || rid);
+      }
     }
 
     if (this.exportRun) {
@@ -1192,7 +1550,77 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       this.tableStylesRaw = raw;
       this.tableStylesParsed = parseTableStyles(raw);
     }
-    return this.tableStylesParsed;
+    // Theme first, maker JSON on top: the density/colour/font inputs are defaults that
+    // tableStyles is still free to override, section by section.
+    const theme = this.buildThemeStyles();
+    const merged: SectionStyles = {};
+    for (const section of STYLE_SECTIONS) {
+      const themed = theme[section];
+      const custom = this.tableStylesParsed[section];
+      if (themed || custom) merged[section] = { ...themed, ...custom };
+    }
+    return merged;
+  }
+
+  /** Section styles derived from the density, colour and typography inputs. */
+  private buildThemeStyles(): SectionStyles {
+    const p = this.context.parameters;
+    const text = (v: { raw: string | null } | undefined): string | undefined => {
+      const value = (v?.raw ?? "").trim();
+      return value === "" ? undefined : value;
+    };
+    const primary = text(p.primaryColor);
+    const secondary = text(p.secondaryColor);
+    const family = text(p.fontFamily);
+    const density = DENSITY_PADDING[p.tableDensity?.raw ?? "Default"] ?? DENSITY_PADDING.Default;
+
+    const weight = (value: string | null | undefined): number =>
+      FONT_WEIGHTS[value ?? "Normal"] ?? 400;
+
+    const header: React.CSSProperties = {
+      padding: density.header,
+      // Height, not padding, so the header matches the footer exactly regardless of the
+      // font size the maker chooses. border-box keeps the hairline inside that height.
+      height: `${density.chrome}px`,
+      boxSizing: "border-box",
+      fontSize: text(p.headerFontSize),
+      fontWeight: weight(p.headerFontWeight?.raw),
+      color: secondary,
+      fontFamily: family,
+    };
+    const body: React.CSSProperties = {
+      padding: density.body,
+      fontSize: text(p.bodyFontSize),
+      fontWeight: weight(p.bodyFontWeight?.raw),
+      color: primary,
+      fontFamily: family,
+    };
+    const footer: React.CSSProperties = {
+      // Matches the header exactly — see DENSITY_PADDING.chrome.
+      minHeight: `${density.chrome}px`,
+      boxSizing: "border-box",
+      paddingTop: 0,
+      paddingBottom: 0,
+      fontSize: text(p.footerFontSize),
+      fontWeight: weight(p.footerFontWeight?.raw),
+      color: secondary,
+      fontFamily: family,
+    };
+    const root: React.CSSProperties = { fontFamily: family };
+
+    // Undefined entries would override a real default with "unset" once spread, so drop them.
+    const prune = (style: React.CSSProperties): React.CSSProperties =>
+      Object.fromEntries(
+        Object.entries(style).filter(([, v]) => v !== undefined),
+      ) as React.CSSProperties;
+
+    return { root: prune(root), header: prune(header), body: prune(body), footer: prune(footer) };
+  }
+
+  /** Accent colour used for focus rings, sort indicators and the progress bar. */
+  private get accentColor(): string | undefined {
+    const value = (this.context.parameters.accentColor?.raw ?? "").trim();
+    return value === "" ? undefined : value;
   }
 
   // --------------------------------------------------------------------------
@@ -1238,20 +1666,22 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       startedAt: Date.now(),
       emptyStreak: 0,
       retryPending: false,
-      // Page 1 is what the reset+refresh below is requesting; its settle is the first thing
-      // advanceExport will evaluate.
-      lastRequestedPage: 1,
+      originalPageSize: ds.paging?.pageSize ?? 0,
     };
 
     this.logDiagnostic("export: started", {
       columns: columns.map((c) => c.key),
       fromPage: this.currentPage,
+      originalPageSize: ds.paging?.pageSize ?? 0,
+      exportPageSize: 2000,
+      pacingMs: EXPORT_PAGE_PACING_MS,
     });
 
     // Walk from the top so the workbook holds the whole set in query order.
     this.beginSkeletonAction("refresh");
     this.currentPage = 1;
     this.loadedRecordIds.clear();
+    ds.paging?.setPageSize(2000);
     ds.paging?.reset();
     this.countRequest("request: export → reset + refresh", {}, true);
     ds.refresh();
@@ -1266,7 +1696,6 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
    */
   private scheduleExportPage(
     dataset: DataSet,
-    pageNumber: number,
     delayMs: number,
     logLabel: string,
     logDetail: Record<string, unknown>,
@@ -1284,9 +1713,11 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       this.beginSkeletonAction("next");
       this.pendingPageTarget = this.currentPage + 1;
       this.countRequest(logLabel, logDetail, true);
-      // Previous approach, kept for comparison/rollback — see the note above canGoNext:
-      // dataset.paging?.loadNextPage(true);
-      dataset.paging?.loadExactPage(pageNumber);
+      // loadNextPage(true), not loadExactPage: the loadExactPage experiment was reverted
+      // because in canvas it re-pages 1..n on every call, multiplying requests and tripping
+      // the throttle sooner. See the note above canGoNext. The pause before this fires (the
+      // reason this is scheduled rather than called inline) is the actual throttle mitigation.
+      dataset.paging?.loadNextPage(true);
     }, delayMs);
   }
 
@@ -1323,49 +1754,69 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     // A real page arrived — any run of suspicious empty pages is over.
     if (added > 0) run.emptyStreak = 0;
 
-    // The walk runs until the data genuinely ends — no page or row cap. A short page does
-    // NOT end it (see below); the only things that legitimately do are a page that adds no
-    // NEW record, after retries rule out a transient hiccup, or, on Elastic sources only, an
-    // explicit hasNextPage=false.
     const recordsOnPage = dataset.sortedRecordIds.length;
     const pageSize = dataset.paging?.pageSize ?? 0;
-    const shortPage = pageSize > 0 && recordsOnPage < pageSize;
-    // Trusted immediately, whatever added says: the host is stating outright that the query
-    // is done.
-    const elasticSaysDone = this.isElasticSource() && dataset.paging?.hasNextPage === false;
+    const elapsedMs = Date.now() - run.startedAt;
 
-    if (run.pagesVisited % EXPORT_PROGRESS_EVERY_PAGES === 0) {
-      this.logDiagnostic("export: progress", { page: run.pagesVisited, rows: run.rows.length });
-    }
+    // Log every page so the export walk is fully traceable in the console.
+    this.logDiagnostic("export: page received", {
+      page: run.pagesVisited,
+      recordsOnPage,
+      newRecordsAdded: added,
+      totalRowsCollected: run.rows.length,
+      uniqueRecordsSeen: run.seen.size,
+      pageSize,
+      hasNextPage: dataset.paging?.hasNextPage,
+      elapsedMs,
+    });
 
-    const stopReason = dataset.paging?.hasNextPage === false
-      ? "host says hasNextPage=false"
-      : null;
-    const exhausted = stopReason != null;
-
-    if (!exhausted && dataset.paging) {
-      // This page succeeded (or is the very first request): move on to the one after it.
-      // lastRequestedPage advances here, so it always names whichever page's settle is next
-      // to be evaluated, and the paced request below asks for exactly that page.
-      const targetPage = run.lastRequestedPage + 1;
-      run.lastRequestedPage = targetPage;
-      this.scheduleExportPage(
-        dataset,
-        targetPage,
-        EXPORT_PAGE_PACING_MS,
-        "request: export next page → loadExactPage",
-        { page: targetPage },
-      );
+    if (recordsOnPage === 0) {
+      this.logDiagnostic("export: ending — empty page (0 records returned)", {
+        totalRows: run.rows.length,
+        totalPages: run.pagesVisited,
+        elapsedMs,
+      });
+      this.finishExport(dataset, { reason: "empty-page", recordsOnPage: 0 });
       return;
     }
 
-    this.finishExport(dataset, {
-      reason: stopReason ?? "unknown",
-      recordsOnPage,
-      pageSize,
-      shortPage,
-      hostHasNextPage: dataset.paging?.hasNextPage,
-      emptyRetries: run.emptyStreak,
+    if (pageSize > 0 && recordsOnPage < pageSize) {
+      this.logDiagnostic("export: ending — short page (recordsOnPage < pageSize)", {
+        recordsOnPage,
+        pageSize,
+        totalRows: run.rows.length,
+        totalPages: run.pagesVisited,
+        elapsedMs,
+      });
+      this.finishExport(dataset, { reason: "short-page", recordsOnPage, pageSize });
+      return;
+    }
+
+    if (added === 0) {
+      // All records on this page were already seen — likely a host throttle returning a
+      // stale page. Skip it and retry with a longer delay. The seen set stays intact so
+      // duplicates never enter run.rows.
+      this.logDiagnostic("export: duplicate page — skipping, retrying with longer delay", {
+        recordsOnPage,
+        totalRows: run.rows.length,
+        uniqueRecordsSeen: run.seen.size,
+        totalPages: run.pagesVisited,
+        retryDelayMs: 3000,
+        elapsedMs,
+      });
+      this.scheduleExportPage(dataset, 3000, "request: export retry (duplicate page) → loadNextPage", {
+        page: run.pagesVisited + 1,
+      });
+      return;
+    }
+
+    this.logDiagnostic("export: scheduling next page", {
+      nextPage: run.pagesVisited + 1,
+      delayMs: EXPORT_PAGE_PACING_MS,
+      totalRowsSoFar: run.rows.length,
+    });
+    this.scheduleExportPage(dataset, EXPORT_PAGE_PACING_MS, "request: export next page → loadNextPage", {
+      page: run.pagesVisited + 1,
     });
   }
 
@@ -1393,10 +1844,17 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
 
     // The walk left the table on the last page. Always return to the first page rather
     // than stranding the user wherever the export happened to stop.
+    this.logDiagnostic("export: resetting table", {
+      restoringPageSize: run.originalPageSize,
+      clearingLoadedCount: true,
+    });
     this.beginSkeletonAction("refresh");
     this.currentPage = 1;
     this.reachedEnd = false;
     this.loadedRecordIds.clear();
+    if (run.originalPageSize > 0) {
+      dataset.paging?.setPageSize(run.originalPageSize);
+    }
     dataset.paging?.reset();
     this.countRequest("request: export finished → reset + refresh", {}, true);
     dataset.refresh();
@@ -1466,7 +1924,18 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
 
   private logDiagnostic(event: string, detail: Record<string, unknown>): void {
     if (this.context.parameters.enableDiagnostics.raw !== true) return;
-    console.info(`[datatable] ${event}`, detail);
+    // Serialise the detail into the message itself: some hosts (the canvas studio console)
+    // render an object argument as an unexpandable "[object Object]", so the inline text copy
+    // is the only way to actually read it. Maps are converted since JSON.stringify blanks them.
+    let text = "";
+    try {
+      text = JSON.stringify(detail, (_k: string, v: unknown): unknown =>
+        v instanceof Map ? Object.fromEntries(v as Map<string, unknown>) : v,
+      );
+    } catch {
+      text = "<unserialisable>";
+    }
+    console.info(`[datatable] ${event} — ${text}`, detail);
   }
 
   private isElasticSource(): boolean {
@@ -1474,22 +1943,20 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   }
 
   /**
-   * `loadExactPage` experiment: every paging call site in this file now requests an
-   * absolute page number via `dataset.paging.loadExactPage(n)` instead of asking the host
-   * to advance its own internal cursor via `loadNextPage`/`loadPreviousPage(true)`. Prompted
-   * by Microsoft's own reference control (powercat-code-components/DetailsList), which uses
-   * loadExactPage exclusively and never calls loadNextPage/loadPreviousPage at all — a rapid,
-   * unpaused burst of loadNextPage calls (exactly what the export walk does) is a plausible
-   * way for a host's internal "current page" cursor to lose track under load, which would
-   * show up as sporadic empty pages at inconsistent points, matching what was observed here.
-   * loadExactPage doesn't depend on any such cursor, so it should not be susceptible to that
-   * particular failure mode, whatever else may or may not be causing it.
+   * `loadExactPage` experiment (tried, then reverted): paging briefly requested an absolute
+   * page number via `loadExactPage(n)` instead of `loadNextPage`/`loadPreviousPage(true)`,
+   * following Microsoft's reference control (powercat-code-components/DetailsList) which uses
+   * loadExactPage exclusively. It was reverted: in a canvas app `loadExactPage(n)` re-pages
+   * 1..n internally rather than jumping straight to n. So every interactive Next click
+   * re-fetched everything up to the target (slower the deeper you were), and the export
+   * multiplied its requests (page 60 cost ~60 fetches), which tripped the host throttle
+   * SOONER — the stall moved from ~32.5k to ~30k. All call sites are back on
+   * loadNextPage/loadPreviousPage(true), which advance one page efficiently.
    *
-   * The previous loadNextPage/loadPreviousPage calls are left in place, commented out
-   * immediately next to their loadExactPage replacement, so this can be compared or rolled
-   * back without reconstructing it. The last-page detection logic itself (short pages don't
-   * end an export, hasNextPage is only trusted on Elastic, empty pages get retried) is
-   * unchanged — only which API call requests the page has changed.
+   * The throttle itself — full pages of already-seen records returned after a burst of rapid
+   * requests, with hasNextPage still true — is mitigated by pacing instead: a pause before
+   * every export page request (see scheduleExportPage), keeping the request rate under the
+   * threshold that trips it.
    */
 
   /**
@@ -1539,21 +2006,6 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     if (completedAction === "next") {
       if (!advanced) {
         this.reachedEnd = true;
-        if (ids.length === 0 && !this.recoveringPage && dataset.paging?.hasPreviousPage) {
-          // Nothing came back at all — step back so the last good page is on screen
-          // again instead of an empty table.
-          this.recoveringPage = true;
-          this.pendingSkeletonAction = "previous";
-          this.pendingPageTarget = null;
-          this.countRequest("request: recover empty page → loadExactPage", {
-            page: this.currentPage,
-          });
-          // Previous approach, kept for comparison/rollback:
-          // dataset.paging.loadPreviousPage(true);
-          // currentPage was never advanced for the failed request, so it still names the
-          // last known-good page — reload that one rather than stepping further back.
-          dataset.paging.loadExactPage(this.currentPage);
-        }
         // Keep the recorded signature: an empty or repeated page is not the new state.
         return;
       }
@@ -1598,7 +2050,7 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       // footer calls "Loaded". During an export this climbs page by page as a live progress
       // indicator; on plain browsing it is close to loadedCount, since loadNextPage(true)
       // keeps only the current page in the dataset.
-      loadedInMemoryCount: this.loadedRecordIds.size,
+      loadedInMemoryCount: this.exportRun ? this.exportRun.seen.size : this.loadedRecordIds.size,
       hasNext: this.canGoNext(dataset),
       hasPrevious: this.canGoPrevious(dataset),
     };
@@ -1633,15 +2085,18 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     this.beginSkeletonAction("next");
     // The cursor advances in evaluatePagingBoundary, once the records confirm it.
     this.pendingPageTarget = this.currentPage + 1;
-    this.countRequest("request: next → loadExactPage", {
+    this.countRequest("request: next → loadNextPage", {
       fromPage: this.currentPage,
       toPage: this.pendingPageTarget,
       pageSize: ds.paging.pageSize,
       recordsOnScreen: ds.sortedRecordIds.length,
     });
-    // Previous approach, kept for comparison/rollback — see the note above canGoNext:
-    // ds.paging.loadNextPage(true);
-    ds.paging.loadExactPage(this.pendingPageTarget);
+    // loadOnlyNewPage = true advances the host one page and returns just that page. The
+    // loadExactPage experiment was reverted here: in canvas loadExactPage(n) re-pages 1..n
+    // internally, so every Next click re-fetched everything up to the target — slower the
+    // deeper you were, and on the export it multiplied requests and tripped the throttle
+    // sooner. See the note above canGoNext.
+    ds.paging.loadNextPage(true);
   }
 
   private previousPage(): void {
@@ -1649,14 +2104,13 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     if (!ds.paging || ds.loading || !this.canGoPrevious(ds)) return;
     this.beginSkeletonAction("previous");
     this.pendingPageTarget = Math.max(1, this.currentPage - 1);
-    this.countRequest("request: previous → loadExactPage", {
+    this.countRequest("request: previous → loadPreviousPage", {
       fromPage: this.currentPage,
       toPage: this.pendingPageTarget,
       pageSize: ds.paging.pageSize,
     });
-    // Previous approach, kept for comparison/rollback:
-    // ds.paging.loadPreviousPage(true);
-    ds.paging.loadExactPage(this.pendingPageTarget);
+    // loadExactPage experiment reverted here too — see nextPage.
+    ds.paging.loadPreviousPage(true);
   }
 
   private refresh(): void {
@@ -1714,18 +2168,76 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       return;
     }
 
-    const searchableColumns = (ds.columns ?? []).filter((c) => (c.dataType ?? "").startsWith("SingleLine."));
-    const conditions: FilterExpression["conditions"] = searchableColumns.map((c) => ({
-      attributeName: c.name,
-      conditionOperator: 8, // Like
-      value: `%${trimmed}%`,
-    }));
+    // SearchableLogicalNames, when set, is the definitive list — a maker naming columns there
+    // has decided what search means for this table, including columns the type sniff below
+    // would skip. Empty falls back to every text column.
+    const requested = (this.context.parameters.SearchableLogicalNames?.raw ?? "")
+      .split(",")
+      .map((n) => n.trim())
+      .filter((n) => n !== "");
+    const allColumns = ds.columns ?? [];
+    const searchableColumns =
+      requested.length > 0
+        ? requested
+            .map((name) => {
+              const match = allColumns.find((c) =>
+                logicalMatchesIdentifiers(name, c.name, (c as unknown as { alias?: string }).alias),
+              );
+              // A name the binding does not carry is still searched under the name as typed:
+              // the host may accept it even when it is absent from the column metadata.
+              return { name: match?.name ?? name, dataType: match?.dataType ?? "" };
+            })
+            .filter((c) => c.name !== "")
+        : allColumns.filter((c) => (c.dataType ?? "").startsWith("SingleLine."));
+
+    // Per column, because the right condition depends on the column's type: text columns get
+    // a contains match, numeric columns an equality (and only when the term is a number), and
+    // anything else is dropped. Asking the server to `contains()` a number is a hard error,
+    // not a miss — one such column used to fail the entire search.
+    const skipped: string[] = [];
+    const conditions: FilterExpression["conditions"] = [];
+    for (const c of searchableColumns) {
+      const dataType = c.dataType ?? "";
+      const search = searchCondition(trimmed, dataType);
+      if (!search) {
+        skipped.push(c.name);
+        continue;
+      }
+      conditions.push({
+        // A lookup is matched through its `_x_value` primitive, exactly as sorting and
+        // filtering do; Dataverse resolves that against the related record's name.
+        attributeName: dataType.startsWith("Lookup") ? odataLookupKey(c.name) ?? c.name : c.name,
+        conditionOperator:
+          search.operator as unknown as ComponentFramework.PropertyHelper.DataSetApi.Types.ConditionOperator,
+        value: search.value as unknown as string,
+      });
+    }
+    if (skipped.length > 0) {
+      this.logDiagnostic("search: columns skipped for this term", {
+        skipped,
+        reason: "not text, and the term is not a number this column could equal",
+      });
+    }
 
     const searchFilter: FilterExpression = {
       conditions,
       filterOperator: 1, // Or
       filters: [],
     };
+
+    // No column resolved, so there is nothing to match on. Sending an empty Or-group is what
+    // produced "skeleton spins, no network call": the host takes a filter with zero
+    // conditions as nothing to do and never issues the query, leaving the skeleton up until
+    // its safety timer. Say so and clear instead, which does re-query.
+    if (conditions.length === 0) {
+      console.warn(
+        "[datatable] Search matched no searchable columns, so no query was sent. " +
+          "Set SearchableLogicalNames to the logical names you want searched, or check that " +
+          "the items dataset exposes text columns.",
+      );
+      this.applySearchFallback(ds, filtering);
+      return;
+    }
 
     const combined: FilterExpression = this.baseFilter
       ? {
@@ -1735,12 +2247,179 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
         }
       : searchFilter;
 
-    filtering.setFilter(combined);
-    if (ds.paging) (ds.paging as unknown as { reset?: () => void }).reset?.();
     this.countRequest("request: search → refresh", {
       term: trimmed,
-      columnsSearched: searchableColumns.length,
+      columnsSearched: conditions.length,
+      // Operator varies by column type — contains for text, equals for a numeric column
+      // whose value the term could actually be.
+      conditions: conditions.map((c) => `${c.attributeName}:${String(c.conditionOperator)}`),
+      skipped,
     });
+    this.submitQuery(ds, filtering, combined, "search");
+  }
+
+  /** Search that resolved no columns: restore the base filter so the grid still re-queries. */
+  private applySearchFallback(
+    ds: DataSet,
+    filtering: { setFilter: (f: FilterExpression | null) => void; clearFilter: () => void },
+  ): void {
+    try {
+      if (this.baseFilter) filtering.setFilter(this.baseFilter);
+      else filtering.clearFilter();
+    } catch {
+      // Nothing to restore — fall through to the refresh regardless.
+    }
+    if (ds.paging) (ds.paging as unknown as { reset?: () => void }).reset?.();
+    this.countRequest("request: search (no columns) → refresh");
+    ds.refresh();
+  }
+
+  /**
+   * Applies a filter and re-queries. `setFilter` is the one call in this path that can throw
+   * on a malformed expression, and an uncaught throw here skips `refresh()` entirely — the
+   * grid then shows a skeleton over a request that was never sent. Catching it means the
+   * refresh still goes out, and the reason is on the console instead of nowhere.
+   */
+  private submitQuery(
+    ds: DataSet,
+    filtering: { setFilter: (f: FilterExpression | null) => void; clearFilter: () => void },
+    expression: FilterExpression,
+    label: string,
+  ): void {
+    try {
+      filtering.setFilter(expression);
+    } catch (error) {
+      console.warn(
+        `[datatable] ${label}: the host rejected the filter expression — querying without it.`,
+        error,
+      );
+      this.logDiagnostic(`${label}: setFilter threw`, {
+        error: error instanceof Error ? error.message : String(error),
+        expression,
+      });
+      try {
+        if (this.baseFilter) filtering.setFilter(this.baseFilter);
+        else filtering.clearFilter();
+      } catch {
+        // Leave whatever filter the host still holds; the refresh below is what matters.
+      }
+    }
+    if (ds.paging) (ds.paging as unknown as { reset?: () => void }).reset?.();
+    ds.refresh();
+  }
+
+  // --------------------------------------------------------------------------
+  // Dynamic Filtering — server-driven via FilterExpression
+  // --------------------------------------------------------------------------
+
+  private applyFilter(filterData: { logicalOperator: "And" | "Or", rules: { id: string, columnKey: string, operator: string, value: unknown }[] }): void {
+    const ds = this.context.parameters.items;
+    this.beginSkeletonAction("filter");
+    this.currentPage = 1;
+    this.loadedRecordIds.clear();
+
+    const filtering = (ds as unknown as {
+      filtering?: { setFilter: (f: FilterExpression | null) => void; clearFilter: () => void };
+    }).filtering;
+    
+    if (!filtering) {
+      ds.refresh();
+      return;
+    }
+
+    const conditions: FilterExpression["conditions"] = [];
+    for (const rule of filterData.rules) {
+      const { columnKey: key, operator: operatorStr, value } = rule;
+      
+      if (value === undefined || value === null || value === "") continue;
+      
+      const col = this.currentColumns.find((c) => c.key === key);
+      const datasetKey = col?.sourceKey ?? key;
+      const isLookup = (col?.dataType ?? "").startsWith("Lookup");
+
+      // Translated through the shared, verified operator table. The previous inline map had
+      // BeginsWith as 51 (EqualUserLanguage) and EndsWith as 53 (OlderThanXMonths), and turned
+      // a date NotEqual into 26 (OnOrBefore) — each a valid code that quietly returns the
+      // wrong rows rather than failing.
+      const isText =
+        isLookup ||
+        (col?.dataType ?? "").startsWith("SingleLine.") ||
+        (col?.dataType ?? "").startsWith("MultipleLines.");
+      const isDateOnly =
+        typeof value === "string" && value.length === 10 && /^\d{4}-\d{2}-\d{2}$/.test(value);
+
+      const translated = translateCondition(
+        operatorStr,
+        value as string | number | boolean,
+        { isText, isDateOnly },
+      );
+      const operator = translated.operator;
+      const formattedValue = translated.value;
+
+      // A lookup condition targets the `_x_value` primitive for the same reason its sort does
+      // (see sortNameFor): the bare logical name is the navigation property, which the server
+      // will not evaluate. Dataverse resolves a lookup condition against the related record's
+      // primary name, so the maker's typed text matches what the cell displays.
+      const attributeName = isLookup ? odataLookupKey(datasetKey) ?? datasetKey : datasetKey;
+
+      conditions.push({
+        attributeName,
+        conditionOperator: operator as unknown as ComponentFramework.PropertyHelper.DataSetApi.Types.ConditionOperator,
+        value: formattedValue as unknown as string,
+      });
+    }
+
+    if (conditions.length === 0) {
+      this.clearFilter();
+      return;
+    }
+
+    const filterOperator = filterData.logicalOperator === "Or" ? 1 : 0;
+
+    const newFilter: FilterExpression = {
+      conditions,
+      filterOperator,
+      filters: [],
+    };
+
+    const combined: FilterExpression = this.baseFilter
+      ? {
+          conditions: [],
+          filterOperator: 0, // And
+          filters: [this.baseFilter, newFilter],
+        }
+      : newFilter;
+
+    this.countRequest("request: filter apply → refresh", {
+      rules: conditions.length,
+      attributes: conditions.map((c) => c.attributeName),
+    });
+    this.submitQuery(ds, filtering, combined, "filter");
+  }
+
+  private clearFilter(): void {
+    const ds = this.context.parameters.items;
+    this.beginSkeletonAction("filter");
+    this.currentPage = 1;
+    this.loadedRecordIds.clear();
+
+    const filtering = (ds as unknown as {
+      filtering?: { setFilter: (f: FilterExpression | null) => void; clearFilter: () => void };
+    }).filtering;
+
+    if (!filtering) {
+      ds.refresh();
+      return;
+    }
+
+    if (this.baseFilter) {
+      filtering.setFilter(this.baseFilter);
+    } else {
+      filtering.clearFilter();
+    }
+    
+    if (ds.paging) (ds.paging as unknown as { reset?: () => void }).reset?.();
+    this.countRequest("request: filter clear → refresh");
     ds.refresh();
   }
 
@@ -1760,9 +2439,24 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     if (!Array.isArray(sorting)) return;
 
     const requested = (this.context.parameters.SortByDefaultColumnLogicalName.raw ?? "").trim();
+    const direction = this.context.parameters.SortByDefaultColumnDirection.raw;
 
-    // No default column: leave the host's ordering untouched. Clearing it here would cost
-    // an extra round trip on every load to arrive at an order the source already gave us.
+    // 'None' disables the default sort outright: strip whatever ordering the source/view
+    // imposed so the grid opens unsorted. Done once (defaultSortApplied guards re-entry); the
+    // indicator is also suppressed in syncActiveSortsFromDataset, so an ambient source sort
+    // that reappears on a later refresh stays invisible until the user sorts.
+    if (direction === "None") {
+      this.defaultSortApplied = true;
+      if (sorting.length > 0) {
+        sorting.splice(0, sorting.length);
+        this.countRequest("request: disable default sort → refresh", {});
+        dataset.refresh();
+      }
+      return;
+    }
+
+    // No default column requested: leave the host's ordering untouched. Clearing it here would
+    // cost an extra round trip on every load to arrive at an order the source already gave us.
     if (!requested) {
       this.defaultSortApplied = true;
       return;
@@ -1781,7 +2475,12 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
     this.defaultSortApplied = true;
     if (!match) return;
 
-    const sortName = (match as unknown as { alias?: string }).alias ?? match.name;
+    // Same lookup rule as a header click: order by the `_x_value` primitive, since the bare
+    // navigation property is rejected by $orderby. See sortNameFor.
+    const baseName = (match as unknown as { alias?: string }).alias ?? match.name;
+    const sortName = (match.dataType ?? "").startsWith("Lookup")
+      ? odataLookupKey(baseName) ?? baseName
+      : baseName;
     const descending = this.context.parameters.SortByDefaultColumnDirection.raw === "DESC";
     // The header indicator picks this up via syncActiveSortsFromDataset on this same pass.
     sorting.splice(0, sorting.length, { name: sortName, sortDirection: descending ? 1 : 0 });
@@ -1793,6 +2492,13 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   }
 
   private syncActiveSortsFromDataset(dataset: DataSet): void {
+    // 'None' default direction: show no sort indicator until the user actually sorts, even if
+    // the source keeps returning an ambient sort in dataset.sorting (e.g. a Dataverse view's
+    // own default sort, which the server re-imposes and we cannot strip permanently).
+    if (this.context.parameters.SortByDefaultColumnDirection.raw === "None" && !this.userHasAppliedSort) {
+      this.activeSorts = [];
+      return;
+    }
     const sorting = dataset.sorting ?? [];
     const cols = dataset.columns ?? [];
     this.activeSorts = sorting
@@ -1800,7 +2506,11 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
         const match = cols.find(
           (c) =>
             c.name === s.name ||
-            (c as unknown as { alias?: string }).alias === s.name,
+            (c as unknown as { alias?: string }).alias === s.name ||
+            // A lookup is sorted by its `_x_value` primitive (see sortNameFor), so the
+            // entry in dataset.sorting carries that name — map it back to the column or the
+            // header would lose its sort arrow the moment a lookup sort was applied.
+            odataLookupKey(c.name) === s.name,
         );
         if (!match) return null;
         return { key: match.name, direction: s.sortDirection === 1 ? "desc" : "asc" };
@@ -1808,31 +2518,75 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       .filter((x): x is ActiveSort => x !== null);
   }
 
-  private toggleSort(columnKey: string, columns: TableColumn[]): void {
+  /**
+   * The name to put in `dataset.sorting` for a column.
+   *
+   * For a lookup on an OData host this must be the `_x_value` primitive, NOT the bare
+   * logical name: the bare name is the single-valued *navigation* property (the thing
+   * `$expand` returns), and ordering by it fails with
+   * "The $orderby expression must evaluate to a single value of primitive type."
+   * Ordering by `_x_value` is not a GUID sort — Dataverse documents that ordering on a
+   * lookup column sorts by the related table's PRIMARY NAME field, which is what the user
+   * expects from clicking the header.
+   *
+   */
+  private sortNameFor(col: TableColumn): string {
+    const base = col.sourceKey ?? col.key;
+    if (!(col.dataType ?? "").startsWith("Lookup")) return base;
+    return odataLookupKey(base) ?? base;
+  }
+
+  /**
+   * Toggles the sort for a column. `additive` (Shift+click) folds the column into the
+   * existing sort as another level; a plain click sorts by it alone. Multi-column sort works
+   * for any sortable column, lookups included — the server orders a lookup by the related
+   * record's primary name. Sorting requires the internal dataset name (sourceKey), so a
+   * dynamically added or aliased column still resolves.
+   */
+  /**
+   * Drops every sort and re-queries. `userHasAppliedSort` stays true so the default sort is
+   * not silently re-imposed on the next pass — the user asked for no order, and that is a
+   * decision the control should keep.
+   */
+  private clearAllSorts(): void {
+    const ds = this.context.parameters.items;
+    const sorting = ds.sorting ?? [];
+    if (sorting.length === 0) return;
+    sorting.splice(0, sorting.length);
+    this.activeSorts = [];
+    this.userHasAppliedSort = true;
+    this.defaultSortApplied = true;
+
+    this.beginSkeletonAction("sort");
+    this.currentPage = 1;
+    this.loadedRecordIds.clear();
+    if (ds.paging) (ds.paging as unknown as { reset?: () => void }).reset?.();
+    this.countRequest("request: clear sort → reset + refresh", {}, true);
+    ds.refresh();
+  }
+
+  private toggleSort(columnKey: string, columns: TableColumn[], additive: boolean): void {
     const ds = this.context.parameters.items;
     const col = columns.find((c) => c.key === columnKey);
     if (!col || col.type !== "data" || !col.sortable) return;
 
-    const sorting = ds.sorting ?? [];
-    const sortName = col.dataSetColumnAlias ?? col.key;
+    const sortName = this.sortNameFor(col);
+    const updated = nextSorting(
+      (ds.sorting ?? []).map((s) => ({ name: s.name, sortDirection: s.sortDirection })),
+      sortName,
+      additive,
+    );
+    // Apply onto the live sorting array in place — the platform reads this same reference.
+    ds.sorting.splice(0, ds.sorting.length, ...(updated as ComponentFramework.PropertyHelper.DataSetApi.SortStatus[]));
+    this.userHasAppliedSort = ds.sorting.length > 0;
 
-    const idx = sorting.findIndex((s) => s.name === sortName || s.name === col.key);
-    if (idx < 0) {
-      sorting.push({ name: sortName, sortDirection: 0 });
-    } else {
-      const cur = sorting[idx];
-      if (cur.sortDirection === 0) cur.sortDirection = 1;
-      else sorting.splice(idx, 1);
-    }
-    this.userHasAppliedSort = sorting.length > 0;
-
-    this.beginSkeletonAction("refresh");
+    this.beginSkeletonAction("sort");
     this.currentPage = 1;
     this.loadedRecordIds.clear();
     if (ds.paging) (ds.paging as unknown as { reset?: () => void }).reset?.();
     this.countRequest(
       "request: sort → reset + refresh",
-      { sorts: sorting.map((s) => `${s.name} ${s.sortDirection === 1 ? "desc" : "asc"}`) },
+      { sorts: ds.sorting.map((s) => `${s.name} ${s.sortDirection === 1 ? "desc" : "asc"}`) },
       true,
     );
     ds.refresh();
@@ -1843,12 +2597,27 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   // --------------------------------------------------------------------------
 
   private handleActionButtonClick(payload: RowActionPayload): void {
+    // Already running for this row: ignore the click outright. The button is disabled, but a
+    // double-click can land before React repaints, and a duplicated delete is unrecoverable.
+    if (this.busyActionKey?.startsWith(`${payload.dataSetRecordId}::`)) return;
+    this.markActionBusy(payload.dataSetRecordId, payload.actionKey);
+
     this.selectedRecordId = payload.entityUniqueIdentifierValue ?? payload.dataSetRecordId;
     this.clickedActionKey = payload.actionKey;
     this.clickedActionLabel = payload.actionLabel ?? "";
     this.clickedActionPayload = JSON.stringify(payload);
-    this.notifyOutputChanged();
-    this.raiseEvent("onRowAction");
+    // Every column of the clicked row, as JSON, so a handler can read any field without the
+    // row having to be selected. Values come from the projected row (the display text) plus
+    // the raw values, which keeps numbers and dates usable rather than pre-formatted.
+    this.selectedActionRow = this.buildSelectedActionRow(payload.dataSetRecordId);
+    try {
+      this.selectedActionRowJson = this.selectedActionRow
+        ? JSON.stringify(this.selectedActionRow)
+        : "";
+    } catch {
+      this.selectedActionRowJson = "";
+    }
+    this.emitAfterOutputs("onRowAction");
   }
 
   private handleColumnOrderChange(payload: ColumnOrderChangePayload, columns: TableColumn[]): void {
@@ -1860,8 +2629,87 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
       : payload.movedColumnKey;
     this.movedColumnLogicalName = movedLogical;
     this.movedColumnIndex = payload.movedColumnIndex;
+    this.emitAfterOutputs("onColumnOrderChange");
+  }
+
+  /**
+   * Locks a row's action buttons while its OnRowAction runs, showing a spinner on the button
+   * that was clicked.
+   *
+   * PCF gives no completion callback for an event — `raiseEvent` is fire-and-forget, and the
+   * Power Fx handler may be async (Patch, a flow, a Navigate that never returns). So the busy
+   * state is released on whichever of these happens first:
+   *   1. the items dataset delivers a settled load (the usual end of a Patch/Remove+Refresh),
+   *   2. `ACTION_BUSY_TIMEOUT_MS` elapses, so a handler that changes no data — Navigate, a
+   *      notification — can never strand the button in a disabled state.
+   */
+  private markActionBusy(dataSetRecordId: string, actionKey: string): void {
+    this.busyActionKey = `${dataSetRecordId}::${actionKey}`;
+    if (this.actionBusyTimer != null) window.clearTimeout(this.actionBusyTimer);
+    this.actionBusyTimer = window.setTimeout(() => {
+      this.actionBusyTimer = null;
+      this.clearActionBusy();
+    }, ACTION_BUSY_TIMEOUT_MS);
+  }
+
+  private clearActionBusy(): void {
+    if (this.busyActionKey === null) return;
+    this.busyActionKey = null;
+    if (this.actionBusyTimer != null) {
+      window.clearTimeout(this.actionBusyTimer);
+      this.actionBusyTimer = null;
+    }
     this.notifyOutputChanged();
-    this.raiseEvent("onColumnOrderChange");
+  }
+
+  /** Records the user's new width for a column and raises onColumnExpand. */
+  private handleColumnResizeEnd(columnKey: string, width: number): void {
+    const col = this.currentColumns.find((c) => c.key === columnKey);
+    this.expandedColumnLogicalName =
+      col && col.type === "action" ? col.actionGroupId ?? col.key : columnKey;
+    this.expandedColumnWidth = Math.round(width);
+    this.emitAfterOutputs("onColumnExpand");
+  }
+
+  /**
+   * Every column of one row as a plain object, keyed by logical name. Returned through the
+   * `Object` output so a formula reads `Self.SelectedActionRow.cr8fd_firstname` directly —
+   * Object is the only non-scalar output type the framework offers, and it is output-only.
+   *
+   * A primitive raw value is passed through (numbers stay numbers, dates stay dates); an
+   * object-shaped value — a lookup reference — is replaced by its display text, which is what
+   * a formula can actually use.
+   */
+  private buildSelectedActionRow(dataSetRecordId: string): Record<string, unknown> | undefined {
+    const row = (this.cachedRows ?? []).find((r) => r.dataSetRecordId === dataSetRecordId);
+    if (!row) return undefined;
+    const payload: Record<string, unknown> = {};
+    for (const col of this.allDataColumns) {
+      const raw = row.recordValues?.[col.key];
+      payload[col.key] =
+        raw == null || typeof raw === "object" ? row.values[col.key] ?? "" : raw;
+    }
+    payload.dataSetRecordId = row.dataSetRecordId;
+    if (row.entityUniqueIdentifierValue != null) {
+      payload.entityUniqueIdentifierValue = row.entityUniqueIdentifierValue;
+    }
+    return payload;
+  }
+
+  /**
+   * Publishes the new output values and raises `eventName` only once the platform has read
+   * them back through getOutputs.
+   *
+   * Raising the event immediately after notifyOutputChanged is the cause of the
+   * "first click does nothing, second click fires the first click's event" bug: the host
+   * runs the handler before it has pulled the new outputs, so OnRowAction sees the PREVIOUS
+   * values (blank on the very first click, which is the error the maker hits reading
+   * ClickedActionLabel). Deferring to the next tick after getOutputs guarantees the handler
+   * observes the values belonging to the click that triggered it.
+   */
+  private emitAfterOutputs(eventName: string): void {
+    this.pendingEvents.push(eventName);
+    this.notifyOutputChanged();
   }
 
   private raiseEvent(eventName: string): void {
@@ -1877,17 +2725,39 @@ export class datatable implements ComponentFramework.ReactControl<IInputs, IOutp
   }
 
   public getOutputs(): IOutputs {
+    // The host has now taken the current values; anything queued by emitAfterOutputs can
+    // safely fire. setTimeout(0) lets this return first, so the handler runs against outputs
+    // the platform has already committed.
+    if (this.pendingEvents.length > 0) {
+      const queued = this.pendingEvents.slice();
+      this.pendingEvents.length = 0;
+      window.setTimeout(() => {
+        for (const name of queued) this.raiseEvent(name);
+      }, 0);
+    }
     return {
       SelectedRecordId: this.selectedRecordId,
       ClickedActionKey: this.clickedActionKey,
       ClickedActionLabel: this.clickedActionLabel,
       ClickedActionPayload: this.clickedActionPayload,
+      SelectedActionRow: this.selectedActionRow,
+      SelectedActionRowJson: this.selectedActionRowJson,
       MovedColumnLogicalName: this.movedColumnLogicalName,
       MovedColumnIndex: this.movedColumnIndex,
+      ExpandedColumnLogicalName: this.expandedColumnLogicalName,
+      ExpandedColumnWidth: this.expandedColumnWidth,
     };
   }
 
   public destroy(): void {
+    if (this.minSkeletonTimer != null) {
+      window.clearTimeout(this.minSkeletonTimer);
+      this.minSkeletonTimer = null;
+    }
+    if (this.actionBusyTimer != null) {
+      window.clearTimeout(this.actionBusyTimer);
+      this.actionBusyTimer = null;
+    }
     if (this.skeletonTimer != null) {
       window.clearTimeout(this.skeletonTimer);
       this.skeletonTimer = null;

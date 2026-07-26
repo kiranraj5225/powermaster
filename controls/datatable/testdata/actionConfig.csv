@@ -1,0 +1,3 @@
+groupId,groupLabel,insertIndex,key,label,icon,variant,color,size,tooltip,actionOrder
+rowActions,Actions,0,view,View,EyeOpen,solid,blue,2,Open this record,0
+rowActions,Actions,0,delete,Delete,Trash,solid,red,2,Delete this record,1
