@@ -50,7 +50,7 @@ mode differs from the solution already installed.
 1. **Power Apps** → **Solutions** → **Import solution** → browse to the zip → **Import**, or:
    ```bash
    pac auth create --environment https://<your-org>.crm.dynamics.com/
-   pac solution import --path powermaster_1.0.126-unmanaged.zip --publish-changes
+   pac solution import --path powermaster_1.0.32-unmanaged.zip --publish-changes
    ```
 2. In your canvas app: **Insert** → **Get more components** → **Code** → **datatable**.
 3. Bind `items`, then `columnConfig`. Only `items` is required, but **`columnConfig` decides
@@ -68,7 +68,7 @@ node ../../scripts/deploy.mjs --unmanaged
 
 The import targets whichever environment `pac auth` has selected; set `PAC_ENVIRONMENT_URL`
 to pin one. Every run bumps the control version and stamps it into the display name
-(`datatable (v0.0.129)`), which is the quickest way to confirm in the maker that an import
+(`datatable (v0.0.130)`), which is the quickest way to confirm in the maker that an import
 actually landed.
 
 ---
