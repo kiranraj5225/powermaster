@@ -5,7 +5,7 @@ server-driven paging, sorting, search and filtering; action-button columns come 
 `actionConfig`; and the rendered columns, their order, widths and visibility come from
 `columnConfig`.
 
-![Datatable Preview](image.png)
+![Datatable Preview](<img width="1845" height="855" alt="image" src="https://github.com/user-attachments/assets/e14876bc-8633-4e1b-9cc4-71abf2377a38" />)
 
 ---
 
