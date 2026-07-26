@@ -5,7 +5,7 @@ server-driven paging, sorting, search and filtering; action-button columns come 
 `actionConfig`; and the rendered columns, their order, widths and visibility come from
 `columnConfig`.
 
-![Datatable Preview](<img width="1845" height="855" alt="image" src="https://github.com/user-attachments/assets/e14876bc-8633-4e1b-9cc4-71abf2377a38" />)
+![Datatable Preview](image-1.png)
 
 ---
 
@@ -39,10 +39,10 @@ server-driven paging, sorting, search and filtering; action-button columns come 
 
 Prebuilt packages live in [`dist/`](../../dist).
 
-| Package | Use it for |
-| --- | --- |
+| Package                               | Use it for                                       |
+| ------------------------------------- | ------------------------------------------------ |
 | `powermaster_<version>-unmanaged.zip` | Development environments you still want to edit. |
-| `powermaster_<version>-managed.zip` | Test, UAT and production. |
+| `powermaster_<version>-managed.zip`   | Test, UAT and production.                        |
 
 Pick one mode per environment and stay with it — Dataverse refuses to import a package whose
 mode differs from the solution already installed.
@@ -140,10 +140,10 @@ ForAll(datatable1.SelectedItems, ThisRecord.cr8fd_email)
 
 ## 3. Datasets
 
-| Dataset | Purpose |
-| --- | --- |
-| `items` | Row data. Drives paging, sorting, search and filtering. |
-| `actionConfig` | One row per action button. Rows sharing a `groupId` form one column. |
+| Dataset        | Purpose                                                               |
+| -------------- | --------------------------------------------------------------------- |
+| `items`        | Row data. Drives paging, sorting, search and filtering.               |
+| `actionConfig` | One row per action button. Rows sharing a `groupId` form one column.  |
 | `columnConfig` | One row per rendered column: order, label, width, visibility, export. |
 
 > **Map every field in the studio.** A canvas app only forwards the columns you add to a
@@ -158,57 +158,57 @@ ForAll(datatable1.SelectedItems, ThisRecord.cr8fd_email)
 
 ### Inputs
 
-| Property | Type | Purpose |
-| --- | --- | --- |
-| `enableSearch` | TwoOptions | Show the toolbar search box. |
-| `SearchableLogicalNames` | Text | Comma-separated logical names search filters on. Empty searches every text column. [§9](#9-search) |
-| `enableRefreshButton` | TwoOptions | Show the toolbar refresh button. |
-| `enableFilter` | TwoOptions | Show the toolbar filter button. [§11](#11-filtering) |
-| `enableExport` | TwoOptions | Show the Excel export button. [§14](#14-excel-export) |
-| `exportFileName` | Text | Workbook name, without extension. Defaults to `export`. |
-| `enableColumnResize` | TwoOptions | Master switch for resizing; `columnConfig` decides it per column. [§7.1](#71-column-widths-and-expanding) |
-| `selectionMode` | Enum | `None` (default), `Single`, `Multiple`. [§13](#13-selection) |
-| `entityUniqueIdentifierLogicalColumnName` | Text | Column supplying the row unique identifier. |
-| `SortByDefaultColumnLogicalName` | Text | Column to sort by on load. Empty imposes nothing. [§10](#10-sorting) |
-| `SortByDefaultColumnDirection` | Enum | `ASC` (default), `DESC`, or `None` to open unsorted. |
-| `dataSourceType` | Enum | `Standard` (default), `Elastic`, `Other`. Controls whether the total count is trusted. |
-| `tableDensity` | Enum | `Compact`, `Default`, `Comfortable`, `Spacious`. [§5.1](#51-tabledensity) |
-| `toolbarAlignment` | Enum | `Left`, `Center`, `Right` (default). [§5.4](#54-toolbar-placement) |
-| `accentColor` | Text | Focus rings, sort indicators, active filter state, progress bar. |
-| `primaryColor` | Text | Body text colour. |
-| `secondaryColor` | Text | Header, footer and muted text. |
-| `fontFamily` | Text | CSS font stack for the whole table. |
-| `headerFontSize` / `bodyFontSize` / `footerFontSize` | Text | CSS length, e.g. `12px`. |
-| `headerFontWeight` / `bodyFontWeight` / `footerFontWeight` | Enum | `Normal`, `Medium`, `SemiBold`, `Bold`. |
-| `progressBarColor` | Text | Overrides `accentColor` for the loading bar only. |
-| `tableStyles` | Multiple | JSON of CSS overrides per section. Wins over every property above. [§6](#6-tablestyles) |
-| `enableDiagnostics` | TwoOptions | Trace every dataset request to the console. [§19](#19-diagnostics) |
+| Property                                                   | Type       | Purpose                                                                                                   |
+| ---------------------------------------------------------- | ---------- | --------------------------------------------------------------------------------------------------------- |
+| `enableSearch`                                             | TwoOptions | Show the toolbar search box.                                                                              |
+| `SearchableLogicalNames`                                   | Text       | Comma-separated logical names search filters on. Empty searches every text column. [§9](#9-search)        |
+| `enableRefreshButton`                                      | TwoOptions | Show the toolbar refresh button.                                                                          |
+| `enableFilter`                                             | TwoOptions | Show the toolbar filter button. [§11](#11-filtering)                                                      |
+| `enableExport`                                             | TwoOptions | Show the Excel export button. [§14](#14-excel-export)                                                     |
+| `exportFileName`                                           | Text       | Workbook name, without extension. Defaults to `export`.                                                   |
+| `enableColumnResize`                                       | TwoOptions | Master switch for resizing; `columnConfig` decides it per column. [§7.1](#71-column-widths-and-expanding) |
+| `selectionMode`                                            | Enum       | `None` (default), `Single`, `Multiple`. [§13](#13-selection)                                              |
+| `entityUniqueIdentifierLogicalColumnName`                  | Text       | Column supplying the row unique identifier.                                                               |
+| `SortByDefaultColumnLogicalName`                           | Text       | Column to sort by on load. Empty imposes nothing. [§10](#10-sorting)                                      |
+| `SortByDefaultColumnDirection`                             | Enum       | `ASC` (default), `DESC`, or `None` to open unsorted.                                                      |
+| `dataSourceType`                                           | Enum       | `Standard` (default), `Elastic`, `Other`. Controls whether the total count is trusted.                    |
+| `tableDensity`                                             | Enum       | `Compact`, `Default`, `Comfortable`, `Spacious`. [§5.1](#51-tabledensity)                                 |
+| `toolbarAlignment`                                         | Enum       | `Left`, `Center`, `Right` (default). [§5.4](#54-toolbar-placement)                                        |
+| `accentColor`                                              | Text       | Focus rings, sort indicators, active filter state, progress bar.                                          |
+| `primaryColor`                                             | Text       | Body text colour.                                                                                         |
+| `secondaryColor`                                           | Text       | Header, footer and muted text.                                                                            |
+| `fontFamily`                                               | Text       | CSS font stack for the whole table.                                                                       |
+| `headerFontSize` / `bodyFontSize` / `footerFontSize`       | Text       | CSS length, e.g. `12px`.                                                                                  |
+| `headerFontWeight` / `bodyFontWeight` / `footerFontWeight` | Enum       | `Normal`, `Medium`, `SemiBold`, `Bold`.                                                                   |
+| `progressBarColor`                                         | Text       | Overrides `accentColor` for the loading bar only.                                                         |
+| `tableStyles`                                              | Multiple   | JSON of CSS overrides per section. Wins over every property above. [§6](#6-tablestyles)                   |
+| `enableDiagnostics`                                        | TwoOptions | Trace every dataset request to the console. [§19](#19-diagnostics)                                        |
 
 ### Outputs
 
-| Output | Type | Description |
-| --- | --- | --- |
-| `SelectedRecordId` | Text | UID of the most recently action-clicked row. |
-| `ClickedActionKey` | Text | Key of the clicked action button. |
-| `ClickedActionLabel` | Text | Label of the clicked action button. |
-| `ClickedActionPayload` | Text | JSON describing the click. [§15](#15-outputs-and-events) |
-| `SelectedActionRow` | **Object** | Every column of the clicked row — `Self.SelectedActionRow.field`. [§15.1](#151-selectedactionrow) |
-| `SelectedActionRowJson` | Text | The same row as a JSON string, for `ParseJSON`. |
-| `MovedColumnLogicalName` | Text | Logical name of the last reordered column. |
-| `MovedColumnIndex` | Number | Its new zero-based index. |
-| `ExpandedColumnLogicalName` | Text | Logical name of the last resized column. [§15.2](#152-column-resize) |
-| `ExpandedColumnWidth` | Number | Its new width in pixels. |
+| Output                      | Type       | Description                                                                                       |
+| --------------------------- | ---------- | ------------------------------------------------------------------------------------------------- |
+| `SelectedRecordId`          | Text       | UID of the most recently action-clicked row.                                                      |
+| `ClickedActionKey`          | Text       | Key of the clicked action button.                                                                 |
+| `ClickedActionLabel`        | Text       | Label of the clicked action button.                                                               |
+| `ClickedActionPayload`      | Text       | JSON describing the click. [§15](#15-outputs-and-events)                                          |
+| `SelectedActionRow`         | **Object** | Every column of the clicked row — `Self.SelectedActionRow.field`. [§15.1](#151-selectedactionrow) |
+| `SelectedActionRowJson`     | Text       | The same row as a JSON string, for `ParseJSON`.                                                   |
+| `MovedColumnLogicalName`    | Text       | Logical name of the last reordered column.                                                        |
+| `MovedColumnIndex`          | Number     | Its new zero-based index.                                                                         |
+| `ExpandedColumnLogicalName` | Text       | Logical name of the last resized column. [§15.2](#152-column-resize)                              |
+| `ExpandedColumnWidth`       | Number     | Its new width in pixels.                                                                          |
 
 Plus `Selected` and `SelectedItems`, which the platform provides for any dataset control.
 
 ### Events
 
-| Event | Raised when |
-| --- | --- |
-| `onRowAction` | An action button is clicked. |
-| `onColumnOrderChange` | The column order changes via drag-and-drop. |
-| `onSelectionChange` | The row selection changes. |
-| `onColumnExpand` | The user finishes resizing a column (on mouse-up). |
+| Event                 | Raised when                                        |
+| --------------------- | -------------------------------------------------- |
+| `onRowAction`         | An action button is clicked.                       |
+| `onColumnOrderChange` | The column order changes via drag-and-drop.        |
+| `onSelectionChange`   | The row selection changes.                         |
+| `onColumnExpand`      | The user finishes resizing a column (on mouse-up). |
 
 Every event fires **after** the platform has read the outputs it belongs to, so a handler
 always sees the values for the click that triggered it — including the very first click.
@@ -222,12 +222,12 @@ section. Set the properties for a coherent theme; reach for `tableStyles` for th
 
 ### 5.1 tableDensity
 
-| Value | Header | Rows | Use it for |
-| --- | --- | --- | --- |
-| `Compact` | 38px | 4px padding | Dense grids, most rows on screen. |
-| `Default` | 46px | 11px padding | The standard look. |
-| `Comfortable` | 54px | 16px padding | Easier scanning, touch targets. |
-| `Spacious` | 62px | 22px padding | Few rows, presentation screens. |
+| Value         | Header | Rows         | Use it for                        |
+| ------------- | ------ | ------------ | --------------------------------- |
+| `Compact`     | 38px   | 4px padding  | Dense grids, most rows on screen. |
+| `Default`     | 46px   | 11px padding | The standard look.                |
+| `Comfortable` | 54px   | 16px padding | Easier scanning, touch targets.   |
+| `Spacious`    | 62px   | 22px padding | Few rows, presentation screens.   |
 
 The header and footer are always given the **same height** so the table reads as a balanced
 block; the density sets both at once.
@@ -261,11 +261,11 @@ footerFontWeight: Normal
 `toolbarAlignment` moves the whole toolbar group — search box **and** the filter, clear-sort,
 export and refresh buttons — as one unit.
 
-| Value | Result |
-| --- | --- |
-| `Left` | Group flush left. |
-| `Center` | Group centred. |
-| `Right` | Group flush right (default). |
+| Value    | Result                       |
+| -------- | ---------------------------- |
+| `Left`   | Group flush left.            |
+| `Center` | Group centred.               |
+| `Right`  | Group flush right (default). |
 
 ### 5.5 Gridlines and scrollbars
 
@@ -288,16 +288,16 @@ the applied-filters strip.
 A JSON object of CSS overrides, merged **over** everything in [§5](#5-appearance). Property
 names are camelCase React CSS; values are plain CSS strings.
 
-| Section | Applies to |
-| --- | --- |
-| `root` | The outer container — border, radius, shadow, padding. |
-| `toolbar` | The search/buttons bar. |
-| `header` | Every `<th>`. |
-| `row` | Every `<tr>`. |
-| `body` | Every `<td>` — cell text, padding, the row hairline. |
-| `footer` | The paging bar. |
-| `rowHover` | `tr:hover` — emitted as a CSS rule, not an inline style. |
-| `rowSelected` | Selected rows — also a CSS rule. |
+| Section       | Applies to                                               |
+| ------------- | -------------------------------------------------------- |
+| `root`        | The outer container — border, radius, shadow, padding.   |
+| `toolbar`     | The search/buttons bar.                                  |
+| `header`      | Every `<th>`.                                            |
+| `row`         | Every `<tr>`.                                            |
+| `body`        | Every `<td>` — cell text, padding, the row hairline.     |
+| `footer`      | The paging bar.                                          |
+| `rowHover`    | `tr:hover` — emitted as a CSS rule, not an inline style. |
+| `rowSelected` | Selected rows — also a CSS rule.                         |
 
 Include only the keys you want to change:
 
@@ -311,10 +311,10 @@ Two ready-made presets ship in [`styles/`](styles) that restyle the control to m
 [HeroUI](https://www.heroui.com/docs/components/table) table — soft shadow instead of a
 border, a pill-shaped muted header band, and borderless rows separated by hover alone:
 
-| File | Look |
-| --- | --- |
-| [`styles/heroui.json`](styles/heroui.json) | Light |
-| [`styles/heroui-dark.json`](styles/heroui-dark.json) | Dark |
+| File                                                 | Look  |
+| ---------------------------------------------------- | ----- |
+| [`styles/heroui.json`](styles/heroui.json)           | Light |
+| [`styles/heroui-dark.json`](styles/heroui-dark.json) | Dark  |
 
 ```json
 {
@@ -326,14 +326,27 @@ border, a pill-shaped muted header band, and borderless rows separated by hover 
     "padding": "8px"
   },
   "header": {
-    "background": "#f4f4f5", "color": "#71717a", "fontSize": "12px", "fontWeight": 600,
-    "padding": "0 12px", "borderBottom": "none", "borderRight": "none"
+    "background": "#f4f4f5",
+    "color": "#71717a",
+    "fontSize": "12px",
+    "fontWeight": 600,
+    "padding": "0 12px",
+    "borderBottom": "none",
+    "borderRight": "none"
   },
   "body": {
-    "color": "#11181c", "fontSize": "14px", "padding": "12px",
-    "borderBottom": "none", "borderRight": "none"
+    "color": "#11181c",
+    "fontSize": "14px",
+    "padding": "12px",
+    "borderBottom": "none",
+    "borderRight": "none"
   },
-  "footer": { "background": "#ffffff", "borderTop": "none", "color": "#71717a", "fontSize": "13px" },
+  "footer": {
+    "background": "#ffffff",
+    "borderTop": "none",
+    "color": "#71717a",
+    "fontSize": "13px"
+  },
   "rowHover": { "background": "#f4f4f5" },
   "rowSelected": { "background": "#e4e4e7" }
 }
@@ -351,28 +364,28 @@ HeroUI does not use.
 table with no rows renders none. Always use the Dataverse **logical name** — lowercase, with
 no `.` path.
 
-| Field | Type | Purpose |
-| --- | --- | --- |
-| `logicalName` | Text | **Required.** The column to render, e.g. `cr8fd_firstname`, `createdby`. |
-| `index` | Number | Zero-based position. Rows without one sort after the positioned ones. |
-| `visible` | Boolean | Whether the column renders. [§7.2](#72-visible-and-exportable) |
-| `exportable` | Boolean | Whether the column reaches the workbook. |
-| `displayName` | Text | Header text, overriding the dataset's own label. |
-| `width` | Number | Fixed pixel width. **Also locks the column** — no resize handle. |
-| `minWidth` | Number | Pixel floor for resizing. |
-| `expandable` | Boolean | `false` pins the width. Omitted, a column with no `width` is resizable. |
-| `entityAlias` | Text | Linked-entity alias for `addColumn`. Model-driven only; rarely needed. |
+| Field         | Type    | Purpose                                                                  |
+| ------------- | ------- | ------------------------------------------------------------------------ |
+| `logicalName` | Text    | **Required.** The column to render, e.g. `cr8fd_firstname`, `createdby`. |
+| `index`       | Number  | Zero-based position. Rows without one sort after the positioned ones.    |
+| `visible`     | Boolean | Whether the column renders. [§7.2](#72-visible-and-exportable)           |
+| `exportable`  | Boolean | Whether the column reaches the workbook.                                 |
+| `displayName` | Text    | Header text, overriding the dataset's own label.                         |
+| `width`       | Number  | Fixed pixel width. **Also locks the column** — no resize handle.         |
+| `minWidth`    | Number  | Pixel floor for resizing.                                                |
+| `expandable`  | Boolean | `false` pins the width. Omitted, a column with no `width` is resizable.  |
+| `entityAlias` | Text    | Linked-entity alias for `addColumn`. Model-driven only; rarely needed.   |
 
 For action columns, use the exact `groupId` as the logical identifier.
 
 ### 7.1 Column widths and expanding
 
-| `width` | `minWidth` | `expandable` | Behaviour |
-| --- | --- | --- | --- |
-| — | — | — | **Expandable, no floor** (the default). |
-| — | `120` | — | Expandable, never dragged narrower than 120px. |
-| `90` | — | — | Fixed 90px, no resize handle at all. |
-| — | — | `false` | Pinned at its natural width, no handle. |
+| `width` | `minWidth` | `expandable` | Behaviour                                      |
+| ------- | ---------- | ------------ | ---------------------------------------------- |
+| —       | —          | —            | **Expandable, no floor** (the default).        |
+| —       | `120`      | —            | Expandable, never dragged narrower than 120px. |
+| `90`    | —          | —            | Fixed 90px, no resize handle at all.           |
+| —       | —          | `false`      | Pinned at its natural width, no handle.        |
 
 A fixed `width` beats `expandable: true` — an explicit width is a decision, not a starting
 point. Resizing also needs `enableColumnResize = true`; that switch turns the feature on,
@@ -402,36 +415,36 @@ Both are optional, and it is the **presence of the field** that arms the behavio
 
 Each row is one button. Rows sharing a `groupId` collapse into a single column.
 
-| Field | Accepted aliases / values |
-| --- | --- |
-| `groupId` | `groupId`, `actionGroupId`, `columnId`, `groupKey` |
-| `groupOrder` | `groupOrder`, `columnOrder` |
-| `groupLabel` | `groupLabel`, `columnLabel`, `headerLabel` |
-| `insertIndex` | `insertIndex`, `placement`, `columnIndex` |
-| `overflow` | `overflow` — `end` forces placement after all data columns |
-| `key` | `key`, `actionKey`, `buttonKey`, `name` |
-| `label` | `label`, `buttonLabel`, `text` — omit for an icon-only button |
-| `icon` | `icon`, `iconName` — any Radix icon, [§18](#18-radix-icons) |
-| `variant` | `solid`, `soft`, `classic`, `surface`, `outline`, `ghost` |
-| `size` | `1` to `4` |
-| `radius` | `none`, `small`, `medium`, `large`, `full` |
-| `color` | `blue`, `green`/`grass`, `red`/`crimson`, `gray`/`slate`, `amber`, `violet`, plus `primary`, `secondary`, `accent` |
-| `tooltip` | `tooltip`, `title` |
-| `visibleWhen` / `enabledWhen` | Boolean expression over row values |
-| `actionOrder` | Button order inside its group |
-| `widthPx` | Fixed width on the action column |
-| `iconSize`, `buttonWidth`, `buttonHeight` | Per-button pixel overrides |
+| Field                                     | Accepted aliases / values                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `groupId`                                 | `groupId`, `actionGroupId`, `columnId`, `groupKey`                                                                 |
+| `groupOrder`                              | `groupOrder`, `columnOrder`                                                                                        |
+| `groupLabel`                              | `groupLabel`, `columnLabel`, `headerLabel`                                                                         |
+| `insertIndex`                             | `insertIndex`, `placement`, `columnIndex`                                                                          |
+| `overflow`                                | `overflow` — `end` forces placement after all data columns                                                         |
+| `key`                                     | `key`, `actionKey`, `buttonKey`, `name`                                                                            |
+| `label`                                   | `label`, `buttonLabel`, `text` — omit for an icon-only button                                                      |
+| `icon`                                    | `icon`, `iconName` — any Radix icon, [§18](#18-radix-icons)                                                        |
+| `variant`                                 | `solid`, `soft`, `classic`, `surface`, `outline`, `ghost`                                                          |
+| `size`                                    | `1` to `4`                                                                                                         |
+| `radius`                                  | `none`, `small`, `medium`, `large`, `full`                                                                         |
+| `color`                                   | `blue`, `green`/`grass`, `red`/`crimson`, `gray`/`slate`, `amber`, `violet`, plus `primary`, `secondary`, `accent` |
+| `tooltip`                                 | `tooltip`, `title`                                                                                                 |
+| `visibleWhen` / `enabledWhen`             | Boolean expression over row values                                                                                 |
+| `actionOrder`                             | Button order inside its group                                                                                      |
+| `widthPx`                                 | Fixed width on the action column                                                                                   |
+| `iconSize`, `buttonWidth`, `buttonHeight` | Per-button pixel overrides                                                                                         |
 
 ### 8.1 Theme colours
 
 `color` also accepts three names that follow the control's own inputs, so buttons restyle
 with the table instead of being hardcoded:
 
-| `color` | Follows |
-| --- | --- |
-| `primary` | `primaryColor` |
+| `color`     | Follows          |
+| ----------- | ---------------- |
+| `primary`   | `primaryColor`   |
 | `secondary` | `secondaryColor` |
-| `accent` | `accentColor` |
+| `accent`    | `accentColor`    |
 
 Every variant works with them; the soft/outline/surface tints are derived from the base
 colour, so any CSS colour format is accepted. If the matching input is empty the button falls
@@ -492,12 +505,12 @@ SearchableLogicalNames: "cr8fd_firstname,cr8fd_lastname,cr8fd_email,createdby"
 Search is server-driven: the names become one `Or` group, and each column contributes the
 condition its **type** allows.
 
-| Column type | Condition |
-| --- | --- |
-| Text, multiline, **lookup** | `contains(field, term)` |
-| Number, decimal, currency | `Equal` — only when the term parses as a number |
-| Number, non-numeric term | **Skipped** |
-| Date, choice, boolean | **Skipped** |
+| Column type                 | Condition                                       |
+| --------------------------- | ----------------------------------------------- |
+| Text, multiline, **lookup** | `contains(field, term)`                         |
+| Number, decimal, currency   | `Equal` — only when the term parses as a number |
+| Number, non-numeric term    | **Skipped**                                     |
+| Date, choice, boolean       | **Skipped**                                     |
 
 Two details worth knowing, both learned from server errors:
 
@@ -528,7 +541,7 @@ search restores it.
   active, and drops every level at once.
 - **Lookup columns sort by the related record's name.** The request targets `_<name>_value`
   rather than the bare logical name — ordering by the navigation property itself fails with
-  *"The $orderby expression must evaluate to a single value of primitive type"*, while
+  _"The $orderby expression must evaluate to a single value of primitive type"_, while
   Dataverse resolves the `_value` form to the related table's primary name field.
 
 > Ordering by a name alone is a paging anti-pattern: non-unique sort keys let a record appear
@@ -577,11 +590,11 @@ taking the substring itself.
 
 ## 13. Selection
 
-| `selectionMode` | Behaviour |
-| --- | --- |
-| `None` | Default. No gutter, rows not clickable. |
-| `Single` | Radio gutter. Clicking the selected row again clears it. |
-| `Multiple` | Checkbox gutter plus a header checkbox for the whole page. |
+| `selectionMode` | Behaviour                                                  |
+| --------------- | ---------------------------------------------------------- |
+| `None`          | Default. No gutter, rows not clickable.                    |
+| `Single`        | Radio gutter. Clicking the selected row again clears it.   |
+| `Multiple`      | Checkbox gutter plus a header checkbox for the whole page. |
 
 Clicking anywhere on a row toggles it — except in an **action cell**, whose clicks operate
 the buttons only. On each change the control calls `setSelectedRecordIds` and raises
@@ -600,7 +613,7 @@ CountRows(datatable1.SelectedItems)
 ```
 
 Declaring properties of those names collides with the platform's own and makes the designer
-fail every component update with *"Updating the code components failed"*, naming the control
+fail every component update with _"Updating the code components failed"_, naming the control
 but giving no reason — `pcf-scripts build` and `pac solution import` both pass first.
 
 ---
@@ -616,7 +629,7 @@ no spreadsheet library and so no bundle cost beyond ~10 KB.
   from the first, then returns the table to page one.
 - **Types**: numbers stay numeric so Excel can sum them. Everything else exports as the
   formatted text shown in the table, keeping identifiers such as `000123` intact.
-- **No row or page cap.** A short page is *not* treated as the end — some hosts hand back a
+- **No row or page cap.** A short page is _not_ treated as the end — some hosts hand back a
   partial batch mid-walk. The walk stops on a page that adds no new record, or on Elastic
   sources an explicit `hasNextPage=false`.
 - **Paced, not a tight loop**: ~300ms before every page request. Back-to-back requests tripped
@@ -702,7 +715,7 @@ Lookups work in canvas, but only with the app configured correctly. All three ar
    `CreatedBy` or `account.primarycontactid`.
 
 When it works the cell shows the related table's **primary name** column (`systemuser` →
-`fullname`). Showing a *different* column of the related table has no direct route — use a
+`fullname`). Showing a _different_ column of the related table has no direct route — use a
 formula column on the table, since `AddColumns` in Power Fx is non-delegable and breaks
 paging.
 
@@ -715,14 +728,14 @@ only match nothing.
 
 ## 17. Loading feedback
 
-| Action | Row skeleton | Progress bar | Footer counts |
-| --- | --- | --- | --- |
-| First load | ✅ | — | shown |
-| Refresh, paging, page size | ✅ | — | shown |
-| **Sort** | ✅ | ✅ | `Updating…` |
-| **Filter** (apply and clear) | ✅ | ✅ | `Updating…` |
-| **Search** | ✅ | ✅ | `Updating…` |
-| Excel export | ✅ | ✅ | shown |
+| Action                       | Row skeleton | Progress bar | Footer counts |
+| ---------------------------- | ------------ | ------------ | ------------- |
+| First load                   | ✅           | —            | shown         |
+| Refresh, paging, page size   | ✅           | —            | shown         |
+| **Sort**                     | ✅           | ✅           | `Updating…`   |
+| **Filter** (apply and clear) | ✅           | ✅           | `Updating…`   |
+| **Search**                   | ✅           | ✅           | `Updating…`   |
+| Excel export                 | ✅           | ✅           | shown         |
 
 Sort, filter and search re-query the whole set, so they run the progress bar as well as the
 skeleton, and the footer shows `Updating…` — the counts describe the result set being
@@ -802,14 +815,14 @@ expensive work is cached rather than repeated:
 
 ## 21. Troubleshooting
 
-| Symptom | Cause and fix |
-| --- | --- |
-| Table renders no data columns | `columnConfig` is empty or its fields are unmapped. Check **Fields** in the studio and the `columnConfig: NOT USABLE` diagnostic. |
-| Buttons show icons but no labels | `actionConfig` is partially mapped — add `label`, `color` and the rest to its **Fields**. |
-| Lookup cell is blank | The related table is not an app data source, or the field is not in **Fields**. [§16](#16-lookup-columns) |
-| `The $orderby expression must evaluate to a single value of primitive type` | An older build sorting a lookup by its bare name. Fixed in v0.0.118+. |
-| `Syntax error: character '%' is not valid` | An older build sending SQL wildcards to `contains()`. Fixed in v0.0.128+. |
-| Columns collapse to narrow stubs after resizing | Fixed in v0.0.127+, which pins every column's width at the first resize. |
-| First action click does nothing, second fires the previous event | Fixed in v0.0.119+, which raises events only after the platform reads the outputs. |
-| Skeleton never appears on a fast action | Fixed in v0.0.129+ with a 320ms minimum display time. |
-| Component update fails with no reason | A property name colliding with a platform-provided one, such as `Selected`. [§13](#13-selection) |
+| Symptom                                                                     | Cause and fix                                                                                                                     |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Table renders no data columns                                               | `columnConfig` is empty or its fields are unmapped. Check **Fields** in the studio and the `columnConfig: NOT USABLE` diagnostic. |
+| Buttons show icons but no labels                                            | `actionConfig` is partially mapped — add `label`, `color` and the rest to its **Fields**.                                         |
+| Lookup cell is blank                                                        | The related table is not an app data source, or the field is not in **Fields**. [§16](#16-lookup-columns)                         |
+| `The $orderby expression must evaluate to a single value of primitive type` | An older build sorting a lookup by its bare name. Fixed in v0.0.118+.                                                             |
+| `Syntax error: character '%' is not valid`                                  | An older build sending SQL wildcards to `contains()`. Fixed in v0.0.128+.                                                         |
+| Columns collapse to narrow stubs after resizing                             | Fixed in v0.0.127+, which pins every column's width at the first resize.                                                          |
+| First action click does nothing, second fires the previous event            | Fixed in v0.0.119+, which raises events only after the platform reads the outputs.                                                |
+| Skeleton never appears on a fast action                                     | Fixed in v0.0.129+ with a 320ms minimum display time.                                                                             |
+| Component update fails with no reason                                       | A property name colliding with a platform-provided one, such as `Selected`. [§13](#13-selection)                                  |
