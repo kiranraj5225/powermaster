@@ -54,8 +54,9 @@ hardcoded (Radix Themes can't be bundled into a virtual control). Conventions to
   - `node scripts/deploy.mjs --build` → build only, no environment contact.
     `--unmanaged` → import the unmanaged package instead.
   - Target environment = whatever `pac auth` currently has selected (set
-    `PAC_ENVIRONMENT_URL` to pin one). Presently authenticated to **REDACTED-ENV**
-    (`https://<your-org>.crm.dynamics.com/`).
+    `PAC_ENVIRONMENT_URL` to pin one). **Never record the org URL, environment name or
+    tenant in a tracked file** — this repo is public. Run `pac auth list` to see the
+    current target.
 - **Every deploy bumps the version** — intentional; PCF resources can appear stale after
   import, and the stamped display name makes the live build verifiable.
 

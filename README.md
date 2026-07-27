@@ -69,6 +69,19 @@ powermaster/
   powermaster.cdsproj                 # Dataverse solution project (builds Both modes)
 ```
 
+## Contributing safely
+
+This repo is public. Before your first commit:
+
+```bash
+node scripts/install-hooks.mjs      # installs a pre-commit secret scan
+node scripts/check-secrets.mjs --all
+```
+
+The hook blocks any commit containing a Dataverse org URL, a tenant account, a client secret
+or a bearer token. Environment targeting belongs in `PAC_ENVIRONMENT_URL` or `pac auth`, never
+in a tracked file — use `https://<your-org>.crm.dynamics.com/` in documentation.
+
 ## Prerequisites
 
 - Node.js + npm
